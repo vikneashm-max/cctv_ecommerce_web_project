@@ -25,26 +25,34 @@ public class PasswordMigrator implements CommandLineRunner {
         int migratedCount = 0;
 
         for (User user : users) {
+            boolean changed = false;
             String password = user.getPassword();
             // BCrypt hashes are 60 characters long and start with $2a$, $2b$, or $2y$
             if (password != null && !password.startsWith("$2a$") && !password.startsWith("$2b$") && !password.startsWith("$2y$")) {
                 String hashedPassword = passwordEncoder.encode(password);
                 user.setPassword(hashedPassword);
-                
-                // Ensure a valid role is assigned if not set
-                if (user.getRole() == null || user.getRole().isEmpty()) {
-                    user.setRole("ROLE_USER");
-                } else {
-                    String roleUpper = user.getRole().toUpperCase();
-                    if (!roleUpper.startsWith("ROLE_")) {
-                        roleUpper = "ROLE_" + roleUpper;
-                    }
-                    user.setRole(roleUpper);
-                }
-
-                userRepository.save(user);
                 migratedCount++;
+                changed = true;
                 System.out.println("Migrated plaintext password for user: " + user.getEmail());
+            }
+
+            String currentRole = user.getRole();
+            if (currentRole == null || currentRole.trim().isEmpty()) {
+                user.setRole("ROLE_USER");
+                changed = true;
+            } else {
+                String roleUpper = currentRole.trim().toUpperCase();
+                if (!roleUpper.startsWith("ROLE_")) {
+                    roleUpper = "ROLE_" + roleUpper;
+                }
+                if (!roleUpper.equals(currentRole)) {
+                    user.setRole(roleUpper);
+                    changed = true;
+                }
+            }
+
+            if (changed) {
+                userRepository.save(user);
             }
         }
         System.out.println("Password security migration check finished. Migrated users: " + migratedCount);

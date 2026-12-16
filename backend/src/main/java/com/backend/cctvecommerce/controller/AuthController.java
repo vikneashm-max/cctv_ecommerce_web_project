@@ -18,7 +18,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -38,9 +37,6 @@ public class AuthController {
 
     @Value("${google.client.id:}")
     private String googleClientId;
-
-    @Autowired
-    private AuthenticationManager authenticationManager;
 
     @Autowired
     private UserRepository userRepository;
@@ -84,20 +80,55 @@ public class AuthController {
         return googleVerifier;
     }
 
-    private User findUserByEmail(String rawEmail) {
+    private List<User> findMatchingUsersByEmail(String rawEmail) {
         if (rawEmail == null) {
-            return null;
+            return Collections.emptyList();
         }
         String trimmed = rawEmail.trim();
         if (trimmed.isEmpty()) {
-            return null;
+            return Collections.emptyList();
+        }
+        List<User> matches = userRepository.findAllMatchingEmail(trimmed);
+        if (matches != null && !matches.isEmpty()) {
+            return matches;
         }
         User exact = userRepository.findByEmail(trimmed);
         if (exact != null) {
-            return exact;
+            return Collections.singletonList(exact);
         }
-        List<User> matches = userRepository.findAllByEmailIgnoreCase(trimmed);
+        List<User> fallback = userRepository.findAllByEmailIgnoreCase(trimmed);
+        return fallback != null ? fallback : Collections.emptyList();
+    }
+
+    private User findUserByEmail(String rawEmail) {
+        List<User> matches = findMatchingUsersByEmail(rawEmail);
         return matches.isEmpty() ? null : matches.get(0);
+    }
+
+    private boolean isBcryptHash(String password) {
+        return password != null
+                && (password.startsWith("$2a$") || password.startsWith("$2b$") || password.startsWith("$2y$"));
+    }
+
+    private boolean matchesAndUpgradePassword(User user, String rawPassword) {
+        String stored = user.getPassword();
+        if (stored == null || stored.isEmpty() || rawPassword == null) {
+            return false;
+        }
+        if (isBcryptHash(stored)) {
+            return passwordEncoder.matches(rawPassword, stored);
+        }
+        // Fallback for manually seeded/unmigrated plaintext rows in DB
+        boolean plaintextMatches = java.security.MessageDigest.isEqual(
+                stored.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                rawPassword.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        );
+        if (plaintextMatches) {
+            user.setPassword(passwordEncoder.encode(rawPassword));
+            user.setRole(normalizeRole(user.getRole()));
+            userRepository.save(user);
+        }
+        return plaintextMatches;
     }
 
     private String normalizeRole(String rawRole) {
@@ -113,7 +144,7 @@ public class AuthController {
         String password = user.getPassword() != null ? user.getPassword() : "";
         return tokenProvider.generateToken(
                 new org.springframework.security.core.userdetails.User(
-                        user.getEmail(),
+                        user.getEmail().trim(),
                         password,
                         Collections.singletonList(new SimpleGrantedAuthority(role))
                 )
@@ -177,22 +208,37 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<?> loginUser(@RequestBody @Valid UserLoginRequest request) {
-        User user = findUserByEmail(request.getEmail());
-        if (user == null) {
+        List<User> candidates = findMatchingUsersByEmail(request.getEmail());
+        if (candidates.isEmpty()) {
             return ResponseEntity.badRequest().body("User not found.");
         }
 
-        Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(
-                        user.getEmail(),
-                        request.getPassword()
-                )
-        );
+        User matchedUser = null;
+        for (User candidate : candidates) {
+            if (matchesAndUpgradePassword(candidate, request.getPassword())) {
+                matchedUser = candidate;
+                break;
+            }
+        }
 
+        if (matchedUser == null) {
+            throw new org.springframework.security.authentication.BadCredentialsException("Invalid email or password.");
+        }
+
+        String normalizedRole = normalizeRole(matchedUser.getRole());
+        org.springframework.security.core.userdetails.User principal =
+                new org.springframework.security.core.userdetails.User(
+                        matchedUser.getEmail().trim(),
+                        matchedUser.getPassword() != null ? matchedUser.getPassword() : "",
+                        Collections.singletonList(new SimpleGrantedAuthority(normalizedRole))
+                );
+        Authentication authentication = new UsernamePasswordAuthenticationToken(
+                principal, null, principal.getAuthorities()
+        );
         SecurityContextHolder.getContext().setAuthentication(authentication);
         String jwt = tokenProvider.generateToken(authentication);
 
-        return ResponseEntity.ok(new AuthResponse(jwt, user));
+        return ResponseEntity.ok(new AuthResponse(jwt, matchedUser));
     }
 
     @PostMapping("/google")
@@ -270,16 +316,18 @@ public class AuthController {
 
     @PostMapping("/forgot-password")
     public ResponseEntity<?> forgotPassword(@RequestBody @Valid ForgotPasswordRequest request) {
-        User user = findUserByEmail(request.getEmail());
-        if (user == null) {
+        List<User> matches = findMatchingUsersByEmail(request.getEmail());
+        if (matches.isEmpty()) {
             return ResponseEntity.badRequest().body("Email address is not registered.");
         }
 
-        // Directly update user's password
-        user.setPassword(passwordEncoder.encode(request.getNewPassword()));
-        user.setResetToken(null);
-        user.setResetTokenExpiry(null);
-        userRepository.save(user);
+        String encoded = passwordEncoder.encode(request.getNewPassword());
+        for (User user : matches) {
+            user.setPassword(encoded);
+            user.setResetToken(null);
+            user.setResetTokenExpiry(null);
+            userRepository.save(user);
+        }
 
         return ResponseEntity.ok("Password has been reset successfully.");
     }

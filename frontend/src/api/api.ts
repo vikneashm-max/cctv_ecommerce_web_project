@@ -56,9 +56,41 @@ api.interceptors.request.use((config) => {
   return config;
 }, (error) => Promise.reject(error));
 
-// Auto-retry once for Render cold-start network timeouts or gateway errors
+let wakePromise: Promise<boolean> | null = null;
+let lastPingOkAt = 0;
+
+// Deduplicated wake-up check for Render free-tier cold starts
+export const ensureServerAwake = async (maxWaitMs: number = 65000): Promise<boolean> => {
+  if (wakePromise) return wakePromise;
+
+  wakePromise = (async () => {
+    const start = Date.now();
+    while (Date.now() - start < maxWaitMs) {
+      try {
+        await axios.get(`${getBaseUrl()}/auth/ping`, { timeout: 10000 });
+        lastPingOkAt = Date.now();
+        return true;
+      } catch {
+        if (Date.now() - start >= maxWaitMs) {
+          return false;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+    }
+    return false;
+  })().finally(() => {
+    wakePromise = null;
+  });
+
+  return wakePromise;
+};
+
+// Auto-retry after waking up cloud server on cold-start network timeouts or gateway errors
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    lastPingOkAt = Date.now();
+    return response;
+  },
   async (error) => {
     const isAuthEndpoint = error.config?.url && error.config.url.includes('/auth/');
     
@@ -69,8 +101,8 @@ api.interceptors.response.use(
       window.dispatchEvent(new Event('auth:unauthorized'));
     }
 
-    const config = error.config;
-    if (!config || config._retry) {
+    const config = error.config as (typeof error.config & { _retryCount?: number }) | undefined;
+    if (!config) {
       return Promise.reject(error);
     }
 
@@ -79,10 +111,12 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    // Retry on network errors or 502/503/504 gateway errors during Render cold starts
-    if (!error.response || [502, 503, 504].includes(error.response?.status)) {
-      config._retry = true;
-      await new Promise((resolve) => setTimeout(resolve, 2500));
+    // Retry on network errors (including CORS-less 502/503 during Render boot) or 502/503/504
+    const isColdStartError = !error.response || [502, 503, 504].includes(error.response?.status);
+    const retryCount = config._retryCount || 0;
+    if (isColdStartError && retryCount < 2) {
+      config._retryCount = retryCount + 1;
+      await ensureServerAwake(65000);
       return api(config);
     }
     return Promise.reject(error);
@@ -91,8 +125,12 @@ api.interceptors.response.use(
 
 // Background silent ping to wake up cloud server (Render free tier cold start mitigation)
 export const prewarmServer = async () => {
+  // Skip if server responded recently (within 60s)
+  if (Date.now() - lastPingOkAt < 60000) {
+    return;
+  }
   try {
-    await api.get('/auth/ping', { timeout: 30000 });
+    await ensureServerAwake(45000);
   } catch {
     // Silent fail; main requests will handle errors if any
   }

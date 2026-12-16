@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import api from '../../api/api';
+import api, { prewarmServer } from '../../api/api';
 import './AdminLoginPage.css';
 import logo from '../../assets/logo.png';
 import { useModal } from '../../context/ModalContext';
@@ -17,6 +17,10 @@ const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLogin, onCancel }) =>
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isWakingServer, setIsWakingServer] = useState(false);
+
+  React.useEffect(() => {
+    prewarmServer();
+  }, []);
 
   React.useEffect(() => {
     let timer: number;

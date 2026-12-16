@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { GoogleLogin, useGoogleOAuth } from '@react-oauth/google';
-import api from '../../api/api';
+import api, { prewarmServer } from '../../api/api';
 import './LoginPage.css';
 import logo from '../../assets/logo.png';
 
@@ -19,6 +19,10 @@ const LoginPage: React.FC<LoginPageProps> = ({ onToggle, onLogin, onForgotPasswo
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isWakingServer, setIsWakingServer] = useState(false);
+
+  useEffect(() => {
+    prewarmServer();
+  }, []);
 
   useEffect(() => {
     let timer: number;

@@ -23,11 +23,16 @@ public class CustomUserDetailsService implements UserDetailsService {
         String cleanEmail = email != null ? email.trim() : "";
         User user = null;
         if (!cleanEmail.isEmpty()) {
-            user = userRepository.findByEmail(cleanEmail);
-            if (user == null) {
-                List<User> matches = userRepository.findAllByEmailIgnoreCase(cleanEmail);
-                if (!matches.isEmpty()) {
-                    user = matches.get(0);
+            List<User> matches = userRepository.findAllMatchingEmail(cleanEmail);
+            if (matches != null && !matches.isEmpty()) {
+                user = matches.get(0);
+            } else {
+                user = userRepository.findByEmail(cleanEmail);
+                if (user == null) {
+                    List<User> fallback = userRepository.findAllByEmailIgnoreCase(cleanEmail);
+                    if (fallback != null && !fallback.isEmpty()) {
+                        user = fallback.get(0);
+                    }
                 }
             }
         }
@@ -49,7 +54,7 @@ public class CustomUserDetailsService implements UserDetailsService {
         String password = user.getPassword() != null ? user.getPassword() : "";
 
         return new org.springframework.security.core.userdetails.User(
-                user.getEmail(),
+                user.getEmail().trim(),
                 password,
                 Collections.singletonList(new SimpleGrantedAuthority(roleName))
         );

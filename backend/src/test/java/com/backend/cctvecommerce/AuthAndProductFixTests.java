@@ -21,11 +21,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -42,15 +40,11 @@ import static org.mockito.Mockito.*;
 class AuthAndProductFixTests {
 
     @Mock
-    private AuthenticationManager authenticationManager;
-
-    @Mock
     private UserRepository userRepository;
 
     @Mock
     private ProductRepository productRepository;
 
-    @Mock
     private PasswordEncoder passwordEncoder;
 
     private JwtTokenProvider tokenProvider;
@@ -69,12 +63,14 @@ class AuthAndProductFixTests {
 
     @BeforeEach
     void setUp() {
+        passwordEncoder = new BCryptPasswordEncoder();
         tokenProvider = new JwtTokenProvider();
         // 32-byte base64 key for HS256
         ReflectionTestUtils.setField(tokenProvider, "jwtSecret", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
         ReflectionTestUtils.setField(tokenProvider, "jwtExpirationInMs", 86400000L);
         tokenProvider.init();
 
+        ReflectionTestUtils.setField(authController, "passwordEncoder", passwordEncoder);
         ReflectionTestUtils.setField(authController, "tokenProvider", tokenProvider);
         ReflectionTestUtils.setField(authController, "googleClientId", "test-google-client-id.apps.googleusercontent.com");
     }
@@ -89,25 +85,22 @@ class AuthAndProductFixTests {
     }
 
     @Test
-    void loginHandlesMixedCaseAndDuplicateCaseVariantUsersSafely() {
-        User dbUser = new User();
-        dbUser.setId(1L);
-        dbUser.setEmail("Admin@Example.com");
-        dbUser.setPassword("$2a$10$hashed");
-        dbUser.setRole("ADMIN");
-        dbUser.setFullName("Admin User");
+    void loginHandlesMixedCaseWhitespaceAndDuplicateCaseVariantUsersSafely() {
+        User oauthDuplicate = new User();
+        oauthDuplicate.setId(1L);
+        oauthDuplicate.setEmail("admin@example.com");
+        oauthDuplicate.setPassword(passwordEncoder.encode("random-oauth-uuid"));
+        oauthDuplicate.setRole("USER");
 
-        when(userRepository.findByEmail("admin@example.com")).thenReturn(null);
-        when(userRepository.findAllByEmailIgnoreCase("admin@example.com"))
-                .thenReturn(Arrays.asList(dbUser));
+        User realAdmin = new User();
+        realAdmin.setId(2L);
+        realAdmin.setEmail(" Admin@Example.com ");
+        realAdmin.setPassword(passwordEncoder.encode("secret123"));
+        realAdmin.setRole("ADMIN");
+        realAdmin.setFullName("Admin User");
 
-        UserDetails principal = new org.springframework.security.core.userdetails.User(
-                dbUser.getEmail(),
-                dbUser.getPassword(),
-                Collections.singletonList(new SimpleGrantedAuthority("ROLE_ADMIN"))
-        );
-        Authentication auth = new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
-        when(authenticationManager.authenticate(any())).thenReturn(auth);
+        when(userRepository.findAllMatchingEmail("admin@example.com"))
+                .thenReturn(Arrays.asList(oauthDuplicate, realAdmin));
 
         UserLoginRequest req = new UserLoginRequest();
         req.setEmail("  admin@example.com  ");
@@ -123,10 +116,36 @@ class AuthAndProductFixTests {
     }
 
     @Test
+    void loginRejectsWrongPasswordAndUpgradesManualPlaintextUser() {
+        User manualUser = new User();
+        manualUser.setId(10L);
+        manualUser.setEmail("seeded@example.com");
+        manualUser.setPassword("plainpass123");
+        manualUser.setRole("admin");
+
+        when(userRepository.findAllMatchingEmail("seeded@example.com"))
+                .thenReturn(Collections.singletonList(manualUser));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UserLoginRequest wrongReq = new UserLoginRequest();
+        wrongReq.setEmail("seeded@example.com");
+        wrongReq.setPassword("wrongpass");
+        assertThrows(BadCredentialsException.class, () -> authController.loginUser(wrongReq));
+
+        UserLoginRequest rightReq = new UserLoginRequest();
+        rightReq.setEmail("seeded@example.com");
+        rightReq.setPassword("plainpass123");
+        ResponseEntity<?> res = authController.loginUser(rightReq);
+        assertEquals(200, res.getStatusCode().value());
+        assertTrue(manualUser.getPassword().startsWith("$2a$"));
+        assertEquals("ROLE_ADMIN", manualUser.getRole());
+    }
+
+    @Test
     void registerNormalizesEmailAndGeneratesValidJwt() {
+        when(userRepository.findAllMatchingEmail(any())).thenReturn(Collections.emptyList());
         when(userRepository.findByEmail(any())).thenReturn(null);
         when(userRepository.findAllByEmailIgnoreCase(any())).thenReturn(Collections.emptyList());
-        when(passwordEncoder.encode("password123")).thenReturn("$2a$10$encoded");
         when(userRepository.save(any(User.class))).thenAnswer(inv -> {
             User u = inv.getArgument(0);
             u.setId(42L);
@@ -151,12 +170,11 @@ class AuthAndProductFixTests {
     @Test
     void customUserDetailsServiceNormalizesRoleAndHandlesNullPassword() {
         User legacyUser = new User();
-        legacyUser.setEmail("Legacy@Example.com");
+        legacyUser.setEmail(" Legacy@Example.com ");
         legacyUser.setPassword(null);
         legacyUser.setRole("user");
 
-        when(userRepository.findByEmail("legacy@example.com")).thenReturn(null);
-        when(userRepository.findAllByEmailIgnoreCase("legacy@example.com"))
+        when(userRepository.findAllMatchingEmail("legacy@example.com"))
                 .thenReturn(Collections.singletonList(legacyUser));
 
         UserDetails details = customUserDetailsService.loadUserByUsername(" legacy@example.com ");

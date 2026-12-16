@@ -33,11 +33,13 @@ public class UserCartService {
 
     private @org.springframework.lang.NonNull User getCurrentUser() {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
-        User user = userRepository.findByEmail(email);
-        if (user == null && email != null) {
-            List<User> matches = userRepository.findAllByEmailIgnoreCase(email.trim());
-            if (!matches.isEmpty()) {
+        User user = null;
+        if (email != null && !email.trim().isEmpty()) {
+            List<User> matches = userRepository.findAllMatchingEmail(email.trim());
+            if (matches != null && !matches.isEmpty()) {
                 user = matches.get(0);
+            } else {
+                user = userRepository.findByEmail(email);
             }
         }
         if (user == null) {

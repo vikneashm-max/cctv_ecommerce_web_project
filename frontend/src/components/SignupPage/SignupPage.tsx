@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import api from '../../api/api';
+import React, { useState, useEffect } from 'react';
+import api, { prewarmServer } from '../../api/api';
 import '../LoginPage/LoginPage.css';
 import logo from '../../assets/logo.png';
 
@@ -15,6 +15,10 @@ const SignupPage: React.FC<SignupPageProps> = ({ onToggle, onLogin }) => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    prewarmServer();
+  }, []);
 
 
 

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { googleLogout } from '@react-oauth/google'
 import LoginPage from './components/LoginPage/LoginPage'
 import ForgotPasswordPage from './components/ForgotPasswordPage/ForgotPasswordPage'
 import SignupPage from './components/SignupPage/SignupPage'
@@ -327,6 +328,11 @@ function App() {
   }, [currentUser, view]);
 
   const handleLogout = () => {
+    try {
+      googleLogout();
+    } catch {
+      // Ignore if GSI script hasn't loaded yet
+    }
     sessionStorage.removeItem('currentView');
     sessionStorage.removeItem('currentUser');
     sessionStorage.removeItem('isAdminLoggedIn');
