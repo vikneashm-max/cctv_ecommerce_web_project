@@ -21,6 +21,12 @@ public class UserProfileService {
     private User getCurrentUser() {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
         User user = userRepository.findByEmail(email);
+        if (user == null && email != null) {
+            java.util.List<User> matches = userRepository.findAllByEmailIgnoreCase(email.trim());
+            if (!matches.isEmpty()) {
+                user = matches.get(0);
+            }
+        }
         if (user == null) {
             throw new ResourceNotFoundException("Logged in user not found.");
         }

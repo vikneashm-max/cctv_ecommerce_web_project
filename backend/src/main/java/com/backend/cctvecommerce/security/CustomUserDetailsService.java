@@ -10,6 +10,7 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 
 import java.util.Collections;
+import java.util.List;
 
 @Service
 public class CustomUserDetailsService implements UserDetailsService {
@@ -19,10 +20,16 @@ public class CustomUserDetailsService implements UserDetailsService {
 
     @Override
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
-        String cleanEmail = email != null ? email.trim().toLowerCase() : "";
-        User user = userRepository.findByEmailIgnoreCase(cleanEmail);
-        if (user == null && email != null) {
-            user = userRepository.findByEmail(email.trim());
+        String cleanEmail = email != null ? email.trim() : "";
+        User user = null;
+        if (!cleanEmail.isEmpty()) {
+            user = userRepository.findByEmail(cleanEmail);
+            if (user == null) {
+                List<User> matches = userRepository.findAllByEmailIgnoreCase(cleanEmail);
+                if (!matches.isEmpty()) {
+                    user = matches.get(0);
+                }
+            }
         }
         if (user == null) {
             throw new UsernameNotFoundException("User not found with email: " + email);
@@ -30,15 +37,20 @@ public class CustomUserDetailsService implements UserDetailsService {
 
         // Standardize role prefix if it is not present in database
         String roleName = user.getRole();
-        if (roleName == null || roleName.isEmpty()) {
+        if (roleName == null || roleName.trim().isEmpty()) {
             roleName = "ROLE_USER";
-        } else if (!roleName.startsWith("ROLE_")) {
-            roleName = "ROLE_" + roleName;
+        } else {
+            roleName = roleName.trim().toUpperCase();
+            if (!roleName.startsWith("ROLE_")) {
+                roleName = "ROLE_" + roleName;
+            }
         }
+
+        String password = user.getPassword() != null ? user.getPassword() : "";
 
         return new org.springframework.security.core.userdetails.User(
                 user.getEmail(),
-                user.getPassword(),
+                password,
                 Collections.singletonList(new SimpleGrantedAuthority(roleName))
         );
     }

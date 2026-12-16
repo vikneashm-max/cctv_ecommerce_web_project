@@ -12,14 +12,14 @@ public class Product {
 
     private String name;
 
-    @Column(length = 1000)
+    @Column(columnDefinition = "TEXT")
     private String description;
 
     private Double price;
 
     private Integer stock;
 
-    @Column(length = 1000)
+    @Column(columnDefinition = "TEXT")
     private String imageUrl;
 
     private String brand;

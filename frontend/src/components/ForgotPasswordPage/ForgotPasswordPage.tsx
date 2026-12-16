@@ -37,7 +37,7 @@ const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onBackToLogin }
 
     try {
       const response = await api.post('/auth/forgot-password', {
-        email,
+        email: email.trim(),
         newPassword
       });
       setSuccess(response.data || "Password updated successfully! Redirecting...");
@@ -45,10 +45,28 @@ const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onBackToLogin }
         onBackToLogin();
       }, 2500);
     } catch (err: any) {
-      if (err.response && err.response.data && typeof err.response.data === 'string') {
-        setError(err.response.data);
+      if (!err.response) {
+        setError("Network error. Please check your connection and try again.");
       } else {
-        setError("Failed to reset password. Please check your inputs.");
+        const data = err.response.data;
+        if (typeof data === 'string' && data.trim()) {
+          setError(data);
+        } else if (data && typeof data === 'object') {
+          if (data.validationErrors && typeof data.validationErrors === 'object') {
+            const valErrors = Object.values(data.validationErrors).filter((v: any) => typeof v === 'string' && v.trim());
+            if (valErrors.length > 0) {
+              setError(valErrors.join('. '));
+              return;
+            }
+          }
+          if (typeof data.message === 'string' && data.message.trim()) {
+            setError(data.message);
+          } else {
+            setError("Failed to reset password. Please check your inputs.");
+          }
+        } else {
+          setError("Failed to reset password. Please check your inputs.");
+        }
       }
     } finally {
       setIsLoading(false);

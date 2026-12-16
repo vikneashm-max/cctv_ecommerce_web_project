@@ -8,6 +8,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Component;
 
+import jakarta.annotation.PostConstruct;
+import java.nio.charset.StandardCharsets;
 import java.security.Key;
 import java.util.Date;
 import java.util.HashMap;
@@ -23,9 +25,28 @@ public class JwtTokenProvider {
     @Value("${security.jwt.expiration}")
     private long jwtExpirationInMs;
 
+    private Key cachedSigningKey;
+
+    @PostConstruct
+    public void init() {
+        cachedSigningKey = buildSigningKey();
+    }
+
+    private Key buildSigningKey() {
+        String trimmed = jwtSecret != null ? jwtSecret.trim() : "";
+        try {
+            byte[] keyBytes = Decoders.BASE64.decode(trimmed);
+            return Keys.hmacShaKeyFor(keyBytes);
+        } catch (Exception ex) {
+            return Keys.hmacShaKeyFor(trimmed.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
     private Key getSigningKey() {
-        byte[] keyBytes = Decoders.BASE64.decode(jwtSecret);
-        return Keys.hmacShaKeyFor(keyBytes);
+        if (cachedSigningKey == null) {
+            cachedSigningKey = buildSigningKey();
+        }
+        return cachedSigningKey;
     }
 
     public String generateToken(Authentication authentication) {

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import LoginPage from './components/LoginPage/LoginPage'
 import ForgotPasswordPage from './components/ForgotPasswordPage/ForgotPasswordPage'
 import SignupPage from './components/SignupPage/SignupPage'
@@ -18,6 +18,36 @@ import MyOrdersPage, { type Order } from './components/MyOrdersPage/MyOrdersPage
 import { useModal } from './context/ModalContext';
 import api, { prewarmServer } from './api/api';
 import './App.css'
+
+const readSessionJson = <T,>(key: string, fallback: T): T => {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    sessionStorage.removeItem(key);
+    return fallback;
+  }
+};
+
+const mapApiProduct = (p: any) => {
+  const urls = typeof p.imageUrl === 'string'
+    ? p.imageUrl.split(',').map((u: string) => u.trim()).filter(Boolean)
+    : [];
+  const rawPrice = p.price;
+  const formattedPrice = typeof rawPrice === 'number'
+    ? `₹${rawPrice}`
+    : (typeof rawPrice === 'string' && rawPrice.startsWith('₹') ? rawPrice : `₹${rawPrice || 0}`);
+
+  return {
+    ...p,
+    img: urls[0] || '',
+    imageUrl: urls.join(','),
+    price: formattedPrice,
+    sub: p.description ? (p.description.length > 50 ? p.description.substring(0, 50) + '...' : p.description) : '',
+    inStock: (p.stock ?? 0) > 0,
+    images: urls
+  };
+};
 
 interface WarrantyInfo {
   icon: string;
@@ -51,32 +81,42 @@ function App() {
   const { showConfirm } = useModal();
   const [products, setProducts] = useState<any[]>([]);
   const [productsLoading, setProductsLoading] = useState(false);
+  const [productsError, setProductsError] = useState<string | null>(null);
   const [ordersLoading, setOrdersLoading] = useState(false);
+  const productsFetchPromiseRef = useRef<Promise<void> | null>(null);
 
-  const fetchProducts = async () => {
-    setProductsLoading(true);
-    try {
-      const response = await api.get('/user/products');
-      const mapped = response.data.map((p: any) => ({
-        ...p,
-        img: p.imageUrl ? p.imageUrl.split(',')[0] : '',
-        price: typeof p.price === 'number' ? `₹${p.price}` : (p.price?.startsWith('₹') ? p.price : `₹${p.price || 0}`),
-        sub: p.description ? (p.description.length > 50 ? p.description.substring(0, 50) + '...' : p.description) : '',
-        inStock: p.stock > 0,
-        images: p.imageUrl ? p.imageUrl.split(',') : []
-      }));
-      setProducts(mapped);
-    } catch (err) {
-      console.error("Failed to fetch products:", err);
-    } finally {
-      setProductsLoading(false);
+  const fetchProducts = useCallback(async (background: boolean = false) => {
+    if (productsFetchPromiseRef.current) {
+      return productsFetchPromiseRef.current;
     }
-  };
+
+    if (!background) {
+      setProductsLoading(true);
+    }
+    setProductsError(null);
+
+    const requestPromise = (async () => {
+      try {
+        const response = await api.get('/user/products');
+        const list = Array.isArray(response.data) ? response.data : [];
+        setProducts(list.map(mapApiProduct));
+      } catch (err) {
+        console.error("Failed to fetch products:", err);
+        setProductsError("Unable to load products right now. The server may still be waking up.");
+      } finally {
+        setProductsLoading(false);
+        productsFetchPromiseRef.current = null;
+      }
+    })();
+
+    productsFetchPromiseRef.current = requestPromise;
+    return requestPromise;
+  }, []);
 
   useEffect(() => {
     prewarmServer();
     fetchProducts();
-  }, []);
+  }, [fetchProducts]);
 
   useEffect(() => {
     sessionStorage.setItem('appProducts', JSON.stringify(products));
@@ -114,8 +154,7 @@ function App() {
   });
 
   const [currentUser, setCurrentUser] = useState<any>(() => {
-    const savedUser = sessionStorage.getItem('currentUser');
-    return savedUser ? JSON.parse(savedUser) : null;
+    return readSessionJson<any>('currentUser', null);
   });
 
   useEffect(() => {
@@ -127,15 +166,10 @@ function App() {
   }, [currentUser]);
 
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
-    const savedUser = sessionStorage.getItem('currentUser');
-    if (savedUser) {
-      try {
-        const parsed = JSON.parse(savedUser);
-        const roleUpper = parsed?.role ? String(parsed.role).toUpperCase() : '';
-        if (roleUpper === 'ROLE_ADMIN' || roleUpper === 'ADMIN') return true;
-      } catch {}
-    }
-    return sessionStorage.getItem('isAdminLoggedIn') === 'true';
+    const savedUser = readSessionJson<any>('currentUser', null);
+    const roleUpper = savedUser?.role ? String(savedUser.role).toUpperCase() : '';
+    if (roleUpper === 'ROLE_ADMIN' || roleUpper === 'ADMIN') return true;
+    return false;
   });
 
   useEffect(() => {
@@ -144,10 +178,24 @@ function App() {
 
   useEffect(() => {
     const roleUpper = currentUser?.role ? String(currentUser.role).toUpperCase() : '';
-    if (roleUpper === 'ROLE_ADMIN' || roleUpper === 'ADMIN') {
-      setIsAdminLoggedIn(true);
-    }
+    const isAdmin = roleUpper === 'ROLE_ADMIN' || roleUpper === 'ADMIN';
+    setIsAdminLoggedIn(isAdmin);
   }, [currentUser]);
+
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      setCurrentUser(null);
+      setIsAdminLoggedIn(false);
+    };
+    window.addEventListener('auth:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
+  }, []);
+
+  useEffect(() => {
+    if (view === 'products' || view === 'product-detail') {
+      fetchProducts(products.length > 0);
+    }
+  }, [view, fetchProducts]);
 
   useEffect(() => {
     if (selectedProductId !== null) {
@@ -158,20 +206,17 @@ function App() {
   }, [selectedProductId]);
 
   const [cart, setCart] = useState<CartItem[]>(() => {
-    const savedCart = sessionStorage.getItem('appCart');
-    if (savedCart) {
-      const parsed = JSON.parse(savedCart);
-      return parsed.map((item: any) => ({
-        ...item,
-        quantity: item.quantity || 1
-      }));
-    }
-    return [];
+    const parsed = readSessionJson<any[]>('appCart', []);
+    return Array.isArray(parsed)
+      ? parsed.map((item: any) => ({
+          ...item,
+          quantity: item.quantity || 1
+        }))
+      : [];
   });
 
   const [buyNowItem, setBuyNowItem] = useState<CartItem | null>(() => {
-    const saved = sessionStorage.getItem('appBuyNowItem');
-    return saved ? JSON.parse(saved) : null;
+    return readSessionJson<CartItem | null>('appBuyNowItem', null);
   });
 
   useEffect(() => {
@@ -189,13 +234,13 @@ function App() {
   }, [view]);
 
   const [favorites, setFavorites] = useState<Product[]>(() => {
-    const savedFavorites = sessionStorage.getItem('appFavorites');
-    return savedFavorites ? JSON.parse(savedFavorites) : [];
+    const parsed = readSessionJson<Product[]>('appFavorites', []);
+    return Array.isArray(parsed) ? parsed : [];
   });
 
   const [orders, setOrders] = useState<Order[]>(() => {
-    const savedOrders = sessionStorage.getItem('appOrders');
-    return savedOrders ? JSON.parse(savedOrders) : [];
+    const parsed = readSessionJson<Order[]>('appOrders', []);
+    return Array.isArray(parsed) ? parsed : [];
   });
 
   useEffect(() => {
@@ -264,10 +309,9 @@ function App() {
       sessionStorage.setItem('currentUser', JSON.stringify(user));
       setCurrentUser(user);
       const roleUpper = user?.role ? String(user.role).toUpperCase() : '';
-      if (roleUpper === 'ROLE_ADMIN' || roleUpper === 'ADMIN') {
-        sessionStorage.setItem('isAdminLoggedIn', 'true');
-        setIsAdminLoggedIn(true);
-      }
+      const isAdmin = roleUpper === 'ROLE_ADMIN' || roleUpper === 'ADMIN';
+      sessionStorage.setItem('isAdminLoggedIn', String(isAdmin));
+      setIsAdminLoggedIn(isAdmin);
     }
     setView('home');
   };
@@ -306,6 +350,9 @@ function App() {
       setProfileActiveSection('addresses');
       setView('profile');
     } else {
+      if (newView === 'products') {
+        setSelectedCategory('All Categories');
+      }
       setView(newView);
     }
   };
@@ -389,7 +436,7 @@ function App() {
           id: item.productId,
           name: item.productName,
           price: `₹${item.price}`,
-          img: item.productImageUrl ? item.productImageUrl.split(',')[0] : 'https://images.unsplash.com/photo-1557862921-37829c790f19?w=150'
+          img: item.productImageUrl ? item.productImageUrl.split(',')[0].trim() : 'https://images.unsplash.com/photo-1557862921-37829c790f19?w=150'
         }))
       }));
       setOrders(mapped);
@@ -403,7 +450,7 @@ function App() {
   // Do not fetch orders on every login/home render (can be slow on cold starts).
   // Fetch orders only when the user is actually viewing orders.
   useEffect(() => {
-    if (currentUser?.token && currentUser?.role === 'ROLE_USER' && view === 'profile' && profileActiveSection === 'orders') {
+    if (currentUser?.token && view === 'profile' && profileActiveSection === 'orders') {
       fetchUserOrders();
     }
   }, [currentUser, view, profileActiveSection]);
@@ -493,10 +540,11 @@ function App() {
           currentView={view} 
           onNavigate={navigateTo} 
           onLogout={handleLogout}
-          isLoggedIn={view !== 'login' && view !== 'signup'}
+          isLoggedIn={Boolean(currentUser)}
           cartCount={cart.length}
           favoritesCount={favorites.length}
           currentUser={currentUser}
+          isAdmin={isAdminLoggedIn}
         />
       )}
       <main className="main-content">
@@ -550,6 +598,8 @@ function App() {
             initialCategory={selectedCategory}
             onCategoryChange={setSelectedCategory}
             isLoading={productsLoading}
+            error={productsError}
+            onRetry={() => fetchProducts(false)}
           />
         )}
         {view === 'product-detail' && selectedProductId !== null && (
@@ -566,6 +616,7 @@ function App() {
             }}
             products={products}
             currentUser={currentUser}
+            isLoading={productsLoading}
           />
         )}
 
@@ -585,7 +636,7 @@ function App() {
               currentUser={currentUser}
               onBack={() => {
                 handleLogout();
-                fetchProducts();
+                fetchProducts(false);
               }}
             />
           )

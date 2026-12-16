@@ -36,6 +36,7 @@ interface ProductDetailPageProps {
   onSelectProduct: (id: number) => void;
   products: any[];
   currentUser?: any;
+  isLoading?: boolean;
 }
 
 const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
@@ -48,13 +49,23 @@ const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   favorites,
   onSelectProduct,
   products,
-  currentUser
+  currentUser,
+  isLoading
 }) => {
   const product = products.find(p => p.id === productId);
   const [quantity, setQuantity] = useState<number>(1);
   const [activeTab, setActiveTab] = useState<'description' | 'specs' | 'shipping'>('description');
   const [addedMessage, setAddedMessage] = useState<boolean>(false);
   const [activeImg, setActiveImg] = useState<string | null>(null);
+
+  if (!product && isLoading) {
+    return (
+      <div className="product-not-found">
+        <h2>Loading Product...</h2>
+        <p>Fetching product details from the catalog.</p>
+      </div>
+    );
+  }
 
   if (!product) {
     return (

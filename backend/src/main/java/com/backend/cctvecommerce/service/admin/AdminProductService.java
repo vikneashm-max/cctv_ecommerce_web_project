@@ -5,8 +5,10 @@ import com.backend.cctvecommerce.exception.ResourceNotFoundException;
 import com.backend.cctvecommerce.repository.ProductRepository;
 import com.backend.cctvecommerce.dto.admin.AdminProductRequest;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -16,7 +18,7 @@ public class AdminProductService {
     private ProductRepository productRepository;
 
     public List<Product> getAllProducts() {
-        return productRepository.findAll();
+        return productRepository.findAll(Sort.by(Sort.Direction.DESC, "id"));
     }
 
     public @org.springframework.lang.NonNull Product getProductById(@org.springframework.lang.NonNull Long id) {
@@ -41,31 +43,38 @@ public class AdminProductService {
         productRepository.delete(product);
     }
 
-    private void validateImageUrl(String imageUrl) {
+    private String normalizeAndValidateImageUrl(String imageUrl) {
         if (imageUrl == null || imageUrl.trim().isEmpty()) {
             throw new IllegalArgumentException("Product image URL is required");
         }
-        String[] urls = imageUrl.split(",");
-        for (String url : urls) {
-            String trimmedUrl = url.trim();
-            if (trimmedUrl.isEmpty()) {
-                throw new IllegalArgumentException("Product image URL cannot be empty");
+        List<String> validUrls = new ArrayList<>();
+        for (String rawUrl : imageUrl.split(",")) {
+            if (rawUrl == null) {
+                continue;
             }
-            if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
-                throw new IllegalArgumentException("Product image URL must start with http:// or https://");
+            String trimmed = rawUrl.trim();
+            if (!trimmed.isEmpty()) {
+                if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+                    throw new IllegalArgumentException("Product image URL must start with http:// or https://");
+                }
+                validUrls.add(trimmed);
             }
         }
+        if (validUrls.isEmpty()) {
+            throw new IllegalArgumentException("Product image URL cannot be empty");
+        }
+        return String.join(",", validUrls);
     }
 
     private void updateProductFields(Product product, AdminProductRequest request) {
-        validateImageUrl(request.getImageUrl());
-        product.setName(request.getName());
-        product.setDescription(request.getDescription());
+        String normalizedImages = normalizeAndValidateImageUrl(request.getImageUrl());
+        product.setName(request.getName() != null ? request.getName().trim() : null);
+        product.setDescription(request.getDescription() != null ? request.getDescription().trim() : null);
         product.setPrice(request.getPrice());
         product.setStock(request.getStock());
-        product.setImageUrl(request.getImageUrl());
-        product.setBrand(request.getBrand());
-        product.setCategory(request.getCategory());
+        product.setImageUrl(normalizedImages);
+        product.setBrand(request.getBrand() != null ? request.getBrand().trim() : null);
+        product.setCategory(request.getCategory() != null ? request.getCategory().trim() : null);
         product.setShippingTax(request.getShippingTax() != null ? request.getShippingTax() : 0.0);
         product.setGst(request.getGst() != null ? request.getGst() : 0.0);
     }

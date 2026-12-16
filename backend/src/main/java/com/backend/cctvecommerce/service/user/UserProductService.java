@@ -4,6 +4,7 @@ import com.backend.cctvecommerce.entity.Product;
 import com.backend.cctvecommerce.exception.ResourceNotFoundException;
 import com.backend.cctvecommerce.repository.ProductRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -15,7 +16,7 @@ public class UserProductService {
     private ProductRepository productRepository;
 
     public List<Product> getAllProducts() {
-        return productRepository.findAll();
+        return productRepository.findAll(Sort.by(Sort.Direction.DESC, "id"));
     }
 
     public Product getProductById(@org.springframework.lang.NonNull Long id) {

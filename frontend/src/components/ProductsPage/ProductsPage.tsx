@@ -1,5 +1,6 @@
 import React from 'react';
 import './ProductsPage.css';
+import domeCam from '../../assets/dome_camera.png';
 
 interface Product {
   id: number;
@@ -23,14 +24,32 @@ interface ProductsPageProps {
   initialCategory?: string;
   onCategoryChange?: (category: string) => void;
   isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
+const KNOWN_CATEGORIES = [
+  'Accessories',
+  'Cameras',
+  'DVR & NVR',
+  'Networking',
+  'Power Supply',
+  'Storage',
+];
+
+const normalizeCategory = (rawCategory?: string): string => {
+  const trimmed = (rawCategory || '').trim();
+  if (!trimmed) return 'Uncategorized';
+  const matched = KNOWN_CATEGORIES.find(c => c.toLowerCase() === trimmed.toLowerCase());
+  return matched || 'Uncategorized';
+};
+
 const ProductsPage: React.FC<ProductsPageProps> = (props) => {
-  const { toggleFavorite, favorites, onSelectProduct, products, initialCategory, onCategoryChange, isLoading } = props;
+  const { toggleFavorite, favorites, onSelectProduct, products, initialCategory, onCategoryChange, isLoading, error, onRetry } = props;
 
   const [selectedCategory, setSelectedCategory] = React.useState(initialCategory || 'All Categories');
 
-  // Sync when initialCategory changes (e.g. navigating from homepage)
+  // Sync when initialCategory changes (e.g. navigating from homepage or navbar)
   React.useEffect(() => {
     if (initialCategory) setSelectedCategory(initialCategory);
   }, [initialCategory]);
@@ -42,22 +61,24 @@ const ProductsPage: React.FC<ProductsPageProps> = (props) => {
 
   const isFavorited = (id: number) => favorites.some(f => f.id === id);
 
-
   const allProducts = products;
 
-  const filteredProducts = selectedCategory === 'All Categories' 
-    ? allProducts 
-    : allProducts.filter(p => p.category === selectedCategory);
+  const filteredProducts = selectedCategory === 'All Categories'
+    ? allProducts
+    : allProducts.filter(p => normalizeCategory(p.category) === selectedCategory);
+
+  const countByCategory = (catName: string) =>
+    allProducts.filter(p => normalizeCategory(p.category) === catName).length;
 
   const categories = [
     { name: 'All Categories', count: allProducts.length, icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7" y2="7"/></svg> },
-    { name: 'Accessories', count: allProducts.filter(p => p.category === 'Accessories').length, icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 7V4a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1v3"/><path d="M7 21h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2Z"/><path d="M12 11v4"/><path d="M10 13h4"/></svg> },
-    { name: 'Cameras', count: allProducts.filter(p => p.category === 'Cameras').length, icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg> },
-    { name: 'DVR & NVR', count: allProducts.filter(p => p.category === 'DVR & NVR').length, icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6" y2="6"/><line x1="6" y1="18" x2="6" y2="18"/></svg> },
-    { name: 'Networking', count: allProducts.filter(p => p.category === 'Networking').length, icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg> },
-    { name: 'Power Supply', count: allProducts.filter(p => p.category === 'Power Supply').length, icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7" y2="7"/></svg> },
-    { name: 'Storage', count: allProducts.filter(p => p.category === 'Storage').length, icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg> },
-    { name: 'Uncategorized', count: allProducts.filter(p => p.category === 'Uncategorized').length, icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7" y2="7"/></svg> }
+    { name: 'Accessories', count: countByCategory('Accessories'), icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 7V4a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1v3"/><path d="M7 21h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2Z"/><path d="M12 11v4"/><path d="M10 13h4"/></svg> },
+    { name: 'Cameras', count: countByCategory('Cameras'), icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg> },
+    { name: 'DVR & NVR', count: countByCategory('DVR & NVR'), icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6" y2="6"/><line x1="6" y1="18" x2="6" y2="18"/></svg> },
+    { name: 'Networking', count: countByCategory('Networking'), icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg> },
+    { name: 'Power Supply', count: countByCategory('Power Supply'), icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7" y2="7"/></svg> },
+    { name: 'Storage', count: countByCategory('Storage'), icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg> },
+    { name: 'Uncategorized', count: countByCategory('Uncategorized'), icon: <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7" y2="7"/></svg> }
   ];
 
   return (
@@ -94,18 +115,31 @@ const ProductsPage: React.FC<ProductsPageProps> = (props) => {
           <div className="products-grid">
             {isLoading ? (
               <div className="products-loading" style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '300px', fontSize: '1.25rem', color: '#64748b', fontWeight: 500 }}>
-                Loading...
+                Loading products...
+              </div>
+            ) : error && allProducts.length === 0 ? (
+              <div className="no-products" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem' }}>
+                <p>{error}</p>
+                {onRetry && (
+                  <button className="buy-now-card" style={{ padding: '0.75rem 1.5rem', fontSize: '0.9rem' }} onClick={onRetry}>
+                    Retry Loading Products
+                  </button>
+                )}
               </div>
             ) : filteredProducts.length > 0 ? (
-              filteredProducts.map((prod, i) => (
+              filteredProducts.map((prod) => (
                 <div 
                   className="product-card" 
-                  key={i} 
+                  key={prod.id} 
                   onClick={() => onSelectProduct(prod.id)}
                   style={{ cursor: 'pointer' }}
                 >
                   <div className="product-img-wrapper">
-                    <img src={prod.img} alt={prod.name} />
+                    <img
+                      src={prod.img || domeCam}
+                      alt={prod.name}
+                      onError={(e) => { (e.target as HTMLImageElement).src = domeCam; }}
+                    />
                     {prod.inStock === false && (
                       <div className="out-of-stock-badge">OUT OF STOCK</div>
                     )}

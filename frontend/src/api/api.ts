@@ -10,11 +10,20 @@ const api = axios.create({
   headers: {
     "Content-Type": "application/json",
   },
-  timeout: 60000,
+  timeout: 90000,
 });
 
 // Automatically inject JWT token into all requests EXCEPT auth endpoints
 api.interceptors.request.use((config) => {
+  // Let the browser set multipart/form-data with boundary for FormData payloads
+  if (config.data instanceof FormData && config.headers) {
+    if (typeof config.headers.delete === 'function') {
+      config.headers.delete('Content-Type');
+    } else {
+      delete config.headers['Content-Type'];
+    }
+  }
+
   // Do not attach token to authentication endpoints
   if (config.url && config.url.includes('/auth/')) {
     if (config.headers) {
@@ -57,6 +66,7 @@ api.interceptors.response.use(
     if (!isAuthEndpoint && error.response && error.response.status === 401) {
       sessionStorage.removeItem('currentUser');
       sessionStorage.removeItem('isAdminLoggedIn');
+      window.dispatchEvent(new Event('auth:unauthorized'));
     }
 
     const config = error.config;

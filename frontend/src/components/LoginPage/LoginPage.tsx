@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { GoogleLogin } from '@react-oauth/google';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { GoogleLogin, useGoogleOAuth } from '@react-oauth/google';
 import api from '../../api/api';
 import './LoginPage.css';
 import logo from '../../assets/logo.png';
@@ -12,6 +12,7 @@ interface LoginPageProps {
 }
 
 const LoginPage: React.FC<LoginPageProps> = ({ onToggle, onLogin, onForgotPassword, onAdminTrigger }) => {
+  const { clientId: googleClientId, scriptLoadedSuccessfully } = useGoogleOAuth();
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -32,7 +33,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onToggle, onLogin, onForgotPasswo
   }, [isLoading]);
 
   const socialAuthRef = useRef<HTMLDivElement>(null);
-  const [socialWidth, setSocialWidth] = useState(320);
+  const [socialWidth, setSocialWidth] = useState<number | null>(null);
 
   // Secret Admin Page Trigger: press 'a' 5 times (outside inputs)
   useEffect(() => {
@@ -68,24 +69,12 @@ const LoginPage: React.FC<LoginPageProps> = ({ onToggle, onLogin, onForgotPasswo
     };
   }, [onAdminTrigger]);
 
-  useEffect(() => {
-    if (!socialAuthRef.current) return;
-
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const width = entry.contentRect.width;
-        if (width > 0) {
-          const clamped = Math.max(200, Math.min(400, Math.floor(width)));
-          setSocialWidth(clamped);
-          // Disconnect after first measurement to avoid re-rendering and unmounting
-          // the GoogleLogin button during the authentication process.
-          resizeObserver.disconnect();
-        }
-      }
-    });
-
-    resizeObserver.observe(socialAuthRef.current);
-    return () => resizeObserver.disconnect();
+  useLayoutEffect(() => {
+    const el = socialAuthRef.current;
+    if (!el) return;
+    const width = el.getBoundingClientRect().width;
+    const clamped = width > 0 ? Math.max(200, Math.min(400, Math.floor(width))) : 320;
+    setSocialWidth(clamped);
   }, []);
 
   const getErrorMessage = (err: any, defaultMsg: string): string => {
@@ -263,17 +252,38 @@ const LoginPage: React.FC<LoginPageProps> = ({ onToggle, onLogin, onForgotPasswo
             <div ref={socialAuthRef} style={{ width: '100%' }} />
             <div 
               className="social-auth" 
-              style={{ display: 'flex', justifyContent: 'center', width: '100%', marginTop: '1.25rem', colorScheme: 'light' }}
+              style={{ display: 'flex', justifyContent: 'center', width: '100%', marginTop: '1.25rem', colorScheme: 'light', minHeight: '44px', alignItems: 'center' }}
             >
-              <GoogleLogin
-                key={socialWidth}
-                onSuccess={handleGoogleSuccess}
-                onError={handleGoogleError}
-                theme="filled_black"
-                text="continue_with"
-                size="large"
-                width={String(socialWidth)}
-              />
+              {googleClientId && scriptLoadedSuccessfully && socialWidth ? (
+                <GoogleLogin
+                  onSuccess={handleGoogleSuccess}
+                  onError={handleGoogleError}
+                  theme="filled_black"
+                  text="continue_with"
+                  size="large"
+                  width={String(socialWidth)}
+                />
+              ) : (
+                <div
+                  className="google-loading-placeholder"
+                  style={{
+                    width: socialWidth ? `${socialWidth}px` : '100%',
+                    maxWidth: '400px',
+                    height: '40px',
+                    borderRadius: '4px',
+                    backgroundColor: '#f1f5f9',
+                    color: '#64748b',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '0.875rem',
+                    fontWeight: 500,
+                    border: '1px solid #e2e8f0'
+                  }}
+                >
+                  {googleClientId ? 'Loading Google Sign-In...' : 'Preparing Google Sign-In...'}
+                </div>
+              )}
             </div>
           </form>
 

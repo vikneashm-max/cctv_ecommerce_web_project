@@ -10,6 +10,7 @@ interface NavbarProps {
   cartCount: number;
   favoritesCount: number;
   currentUser?: any;
+  isAdmin?: boolean;
 }
 
 const Navbar: React.FC<NavbarProps> = ({ 
@@ -19,7 +20,8 @@ const Navbar: React.FC<NavbarProps> = ({
   isLoggedIn,
   cartCount,
   favoritesCount,
-  currentUser
+  currentUser,
+  isAdmin
 }) => {
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -112,6 +114,9 @@ const Navbar: React.FC<NavbarProps> = ({
                     <a onClick={() => { onNavigate('profile'); setIsProfileDropdownOpen(false); }}>My Profile</a>
                     <a onClick={() => { onNavigate('orders'); setIsProfileDropdownOpen(false); }}>My Orders</a>
                     <a onClick={() => { onNavigate('addresses' as any); setIsProfileDropdownOpen(false); }}>Saved Addresses</a>
+                    {isAdmin && (
+                      <a onClick={() => { onNavigate('admin'); setIsProfileDropdownOpen(false); }} style={{ fontWeight: 600, color: '#ea580c' }}>Admin Dashboard</a>
+                    )}
                     <div className="dropdown-divider"></div>
                     <a onClick={() => { onLogout(); setIsProfileDropdownOpen(false); }} className="logout-text">Logout</a>
                   </div>
@@ -195,6 +200,12 @@ const Navbar: React.FC<NavbarProps> = ({
                     <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
                     Saved Addresses
                   </a>
+                  {isAdmin && (
+                    <a onClick={() => { onNavigate('admin'); setIsMenuOpen(false); }} style={{ color: '#ea580c', fontWeight: 600 }}>
+                      <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+                      Admin Dashboard
+                    </a>
+                  )}
                   <div className="mobile-divider"></div>
                   <a onClick={() => { onLogout(); setIsMenuOpen(false); }} style={{ color: '#ef4444' }}>
                     <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>

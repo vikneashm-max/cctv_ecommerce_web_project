@@ -511,14 +511,20 @@ const AdminPage: React.FC<AdminPageProps> = ({ products, setProducts, currentUse
           Authorization: `Bearer ${currentUser.token}`
         }
       });
-      const mapped = response.data.map((p: any) => ({
-        ...p,
-        img: p.imageUrl ? p.imageUrl.split(',')[0] : '',
-        price: typeof p.price === 'number' ? `₹${p.price}` : (p.price?.startsWith('₹') ? p.price : `₹${p.price || 0}`),
-        sub: p.description ? (p.description.length > 50 ? p.description.substring(0, 50) + '...' : p.description) : '',
-        inStock: p.stock > 0,
-        images: p.imageUrl ? p.imageUrl.split(',') : []
-      }));
+      const mapped = (Array.isArray(response.data) ? response.data : []).map((p: any) => {
+        const urls = typeof p.imageUrl === 'string'
+          ? p.imageUrl.split(',').map((u: string) => u.trim()).filter(Boolean)
+          : [];
+        return {
+          ...p,
+          img: urls[0] || '',
+          imageUrl: urls.join(','),
+          price: typeof p.price === 'number' ? `₹${p.price}` : (p.price?.startsWith('₹') ? p.price : `₹${p.price || 0}`),
+          sub: p.description ? (p.description.length > 50 ? p.description.substring(0, 50) + '...' : p.description) : '',
+          inStock: (p.stock ?? 0) > 0,
+          images: urls
+        };
+      });
       setProducts(mapped);
     } catch (err) {
       console.error("Failed to load admin products", err);
@@ -540,12 +546,11 @@ const AdminPage: React.FC<AdminPageProps> = ({ products, setProducts, currentUse
     formData.append('file', file);
 
     try {
-      const response = await api.post('/upload', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data'
-        }
-      });
-      const url = response.data; // plain text secure_url from Cloudinary
+      const response = await api.post('/upload', formData);
+      const url = typeof response.data === 'string' ? response.data.trim() : '';
+      if (!url) {
+        throw new Error('Empty image URL returned');
+      }
       setProdImages(prev => [...prev, url].slice(0, 5));
       setUploadStatus('Upload successful');
       setTimeout(() => setUploadStatus(null), 3000);
@@ -563,8 +568,9 @@ const AdminPage: React.FC<AdminPageProps> = ({ products, setProducts, currentUse
 
 
   const handleAddNewImageUrl = () => {
-    if (newImageUrl.trim() === '') return;
-    setProdImages(prev => [...prev, newImageUrl.trim()].slice(0, 5));
+    const trimmed = newImageUrl.trim();
+    if (trimmed === '') return;
+    setProdImages(prev => [...prev, trimmed].slice(0, 5));
     setNewImageUrl('');
   };
 
@@ -574,11 +580,23 @@ const AdminPage: React.FC<AdminPageProps> = ({ products, setProducts, currentUse
 
   const handleProductSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!prodName || !prodPrice || !prodDescription || !prodCategory || !prodBrand || prodStock === '') {
+    const cleanImages = prodImages.map(u => u.trim()).filter(Boolean);
+    const parsedPrice = parseFloat(prodPrice.replace(/[^\d.]/g, ''));
+    const parsedStock = prodInStock ? parseInt(prodStock.toString(), 10) : 0;
+
+    if (!prodName.trim() || !prodPrice.trim() || !prodDescription.trim() || !prodCategory.trim() || !prodBrand.trim() || prodStock === '') {
       await showAlert('Please fill out all required fields');
       return;
     }
-    if (prodImages.length === 0) {
+    if (isNaN(parsedPrice) || parsedPrice < 0) {
+      await showAlert('Please enter a valid non-negative unit price');
+      return;
+    }
+    if (isNaN(parsedStock) || parsedStock < 0) {
+      await showAlert('Please enter a valid non-negative stock quantity');
+      return;
+    }
+    if (cleanImages.length === 0) {
       await showAlert('Please add at least one product image');
       return;
     }
@@ -586,13 +604,13 @@ const AdminPage: React.FC<AdminPageProps> = ({ products, setProducts, currentUse
     setIsSubmitting(true);
 
     const productData = {
-      name: prodName,
-      description: prodDescription,
-      price: parseFloat(prodPrice.replace(/[^\d.]/g, '')),
-      stock: parseInt(prodStock.toString(), 10),
-      imageUrl: prodImages.join(','),
-      brand: prodBrand,
-      category: prodCategory,
+      name: prodName.trim(),
+      description: prodDescription.trim(),
+      price: parsedPrice,
+      stock: parsedStock,
+      imageUrl: cleanImages.join(','),
+      brand: prodBrand.trim(),
+      category: prodCategory.trim(),
       shippingTax: parseFloat(prodShippingTax) || 0.0,
       gst: parseFloat(prodGst) || 0.0
     };
@@ -619,7 +637,15 @@ const AdminPage: React.FC<AdminPageProps> = ({ products, setProducts, currentUse
       await fetchAdminProducts();
     } catch (err: any) {
       console.error("Failed to save product", err);
-      const errMsg = err.response?.data?.message || err.response?.data || "An error occurred while saving the product.";
+      const data = err.response?.data;
+      let errMsg = "An error occurred while saving the product.";
+      if (typeof data === 'string' && data.trim()) {
+        errMsg = data;
+      } else if (data?.validationErrors && typeof data.validationErrors === 'object') {
+        errMsg = Object.values(data.validationErrors).join('. ');
+      } else if (data?.message) {
+        errMsg = data.message;
+      }
       await showAlert(`Product save failed: ${errMsg}`);
     } finally {
       setIsSubmitting(false);
@@ -1492,12 +1518,12 @@ const AdminPage: React.FC<AdminPageProps> = ({ products, setProducts, currentUse
               <div className="sg-stats-cards-row">
                 <div className="sg-small-stat-card">
                   <span className="card-label">TOTAL STOCK UNITS</span>
-                  <h3>{products.length * 15}</h3>
-                  <span className="stat-pill success">Healthy</span>
+                  <h3>{products.reduce((sum, p) => sum + (p.stock ?? 0), 0)}</h3>
+                  <span className="stat-pill success">Live Catalog</span>
                 </div>
                 <div className="sg-small-stat-card">
                   <span className="card-label">CRITICAL LOW STOCK ITEMS</span>
-                  <h3>1</h3>
+                  <h3>{products.filter(p => (p.stock ?? 0) <= 4).length}</h3>
                   <span className="stat-pill danger">Action Required</span>
                 </div>
               </div>
@@ -1506,9 +1532,8 @@ const AdminPage: React.FC<AdminPageProps> = ({ products, setProducts, currentUse
                 <h2>Warehouse Stock Levels</h2>
                 <div className="inventory-stock-grid">
                   {products.map(p => {
-                    // Generate pseudo stock numbers
-                    const pseudoStock = p.id === 1 ? 2 : (p.id * 7 + 3) % 20 + 5;
-                    const isLow = pseudoStock <= 4;
+                    const realStock = p.stock ?? 0;
+                    const isLow = realStock <= 4;
                     return (
                       <div key={p.id} className={`inventory-stock-item-card ${isLow ? 'low' : ''}`}>
                         <div className="item-img-box">
@@ -1519,9 +1544,9 @@ const AdminPage: React.FC<AdminPageProps> = ({ products, setProducts, currentUse
                           <span className="item-category">{p.category}</span>
                         </div>
                         <div className="stock-level-indicator">
-                          <span className="stock-label-count">{pseudoStock} units left</span>
+                          <span className="stock-label-count">{realStock} units left</span>
                           <span className={`stock-status-pill ${isLow ? 'danger' : 'success'}`}>
-                            {isLow ? 'Low Stock!' : 'In Stock'}
+                            {realStock === 0 ? 'Out of Stock' : isLow ? 'Low Stock!' : 'In Stock'}
                           </span>
                         </div>
                       </div>

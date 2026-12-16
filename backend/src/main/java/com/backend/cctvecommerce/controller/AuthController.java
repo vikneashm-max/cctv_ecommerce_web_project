@@ -12,18 +12,25 @@ import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
 import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.api.client.json.gson.GsonFactory;
+import jakarta.annotation.PostConstruct;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -46,44 +53,103 @@ public class AuthController {
 
     private final NetHttpTransport transport = new NetHttpTransport();
     private final GsonFactory jsonFactory = new GsonFactory();
-    private GoogleIdTokenVerifier googleVerifier;
+    private volatile GoogleIdTokenVerifier googleVerifier;
+
+    @PostConstruct
+    public void initGoogleVerifierAsync() {
+        String trimmedClientId = googleClientId != null ? googleClientId.trim() : "";
+        if (trimmedClientId.isEmpty()) {
+            return;
+        }
+        GoogleIdTokenVerifier verifier = getGoogleVerifier();
+        CompletableFuture.runAsync(() -> {
+            try {
+                verifier.getPublicKeysManager().refresh();
+            } catch (Exception ignored) {
+                // Non-fatal: certs will be fetched lazily on first Google login
+            }
+        });
+    }
 
     private synchronized GoogleIdTokenVerifier getGoogleVerifier() {
         if (googleVerifier == null) {
-            if (googleClientId == null || googleClientId.isEmpty()) {
+            String trimmedClientId = googleClientId != null ? googleClientId.trim() : "";
+            if (trimmedClientId.isEmpty()) {
                 throw new IllegalStateException("Google Client ID is not configured on the server.");
             }
             googleVerifier = new GoogleIdTokenVerifier.Builder(transport, jsonFactory)
-                    .setAudience(Collections.singletonList(googleClientId))
+                    .setAudience(Collections.singletonList(trimmedClientId))
                     .build();
         }
         return googleVerifier;
+    }
+
+    private User findUserByEmail(String rawEmail) {
+        if (rawEmail == null) {
+            return null;
+        }
+        String trimmed = rawEmail.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        User exact = userRepository.findByEmail(trimmed);
+        if (exact != null) {
+            return exact;
+        }
+        List<User> matches = userRepository.findAllByEmailIgnoreCase(trimmed);
+        return matches.isEmpty() ? null : matches.get(0);
+    }
+
+    private String normalizeRole(String rawRole) {
+        if (rawRole == null || rawRole.trim().isEmpty()) {
+            return "ROLE_USER";
+        }
+        String upper = rawRole.trim().toUpperCase();
+        return upper.startsWith("ROLE_") ? upper : "ROLE_" + upper;
+    }
+
+    private String generateUserJwt(User user) {
+        String role = normalizeRole(user.getRole());
+        String password = user.getPassword() != null ? user.getPassword() : "";
+        return tokenProvider.generateToken(
+                new org.springframework.security.core.userdetails.User(
+                        user.getEmail(),
+                        password,
+                        Collections.singletonList(new SimpleGrantedAuthority(role))
+                )
+        );
+    }
+
+    @GetMapping("/oauth-config")
+    public ResponseEntity<Map<String, String>> getOAuthConfig() {
+        String trimmedClientId = googleClientId != null ? googleClientId.trim() : "";
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePublic())
+                .body(Collections.singletonMap("googleClientId", trimmedClientId));
     }
 
     @PostMapping("/register")
     public ResponseEntity<?> registerUser(@RequestBody @Valid UserRegisterRequest request) {
         String rawEmail = request.getEmail();
         String cleanEmail = rawEmail != null ? rawEmail.trim().toLowerCase() : "";
-        
-        if (userRepository.findByEmailIgnoreCase(cleanEmail) != null || (rawEmail != null && userRepository.findByEmail(rawEmail) != null)) {
+
+        if (findUserByEmail(cleanEmail) != null || findUserByEmail(rawEmail) != null) {
             return ResponseEntity.badRequest().body("Email address already in use.");
         }
 
         User user = new User();
         user.setEmail(cleanEmail);
-        user.setFullName(request.getFullName());
+        user.setFullName(request.getFullName() != null ? request.getFullName().trim() : "");
         user.setPassword(passwordEncoder.encode(request.getPassword()));
-        
+
         // Handle role assignment (accept valid roles directly; default to ROLE_USER)
         String requestedRole = request.getRole();
-        if (requestedRole == null || requestedRole.isEmpty()) {
+        if (requestedRole == null || requestedRole.trim().isEmpty()) {
             user.setRole("ROLE_USER");
         } else {
-            String roleNorm = requestedRole.toUpperCase();
+            String roleNorm = requestedRole.trim().toUpperCase();
             if ("ADMIN".equals(roleNorm) || "ROLE_ADMIN".equals(roleNorm)) {
                 user.setRole("ROLE_ADMIN");
-            } else if ("USER".equals(roleNorm) || "ROLE_USER".equals(roleNorm)) {
-                user.setRole("ROLE_USER");
             } else {
                 user.setRole("ROLE_USER");
             }
@@ -99,13 +165,7 @@ public class AuthController {
         User savedUser = userRepository.save(user);
 
         // Generate token for auto login
-        String token = tokenProvider.generateToken(
-                new org.springframework.security.core.userdetails.User(
-                        savedUser.getEmail(),
-                        savedUser.getPassword(),
-                        Collections.singletonList(new org.springframework.security.core.authority.SimpleGrantedAuthority(savedUser.getRole()))
-                )
-        );
+        String token = generateUserJwt(savedUser);
 
         return ResponseEntity.ok(new AuthResponse(token, savedUser));
     }
@@ -117,13 +177,7 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<?> loginUser(@RequestBody @Valid UserLoginRequest request) {
-        String rawEmail = request.getEmail();
-        String cleanEmail = rawEmail != null ? rawEmail.trim().toLowerCase() : "";
-
-        User user = userRepository.findByEmailIgnoreCase(cleanEmail);
-        if (user == null && rawEmail != null) {
-            user = userRepository.findByEmail(rawEmail);
-        }
+        User user = findUserByEmail(request.getEmail());
         if (user == null) {
             return ResponseEntity.badRequest().body("User not found.");
         }
@@ -143,7 +197,8 @@ public class AuthController {
 
     @PostMapping("/google")
     public ResponseEntity<?> googleLogin(@RequestBody @Valid GoogleLoginRequest request) {
-        if (googleClientId == null || googleClientId.isEmpty()) {
+        String trimmedClientId = googleClientId != null ? googleClientId.trim() : "";
+        if (trimmedClientId.isEmpty()) {
             return ResponseEntity.internalServerError().body("Google Client ID is not configured on the server.");
         }
 
@@ -162,6 +217,9 @@ public class AuthController {
 
             GoogleIdToken.Payload payload = idToken.getPayload();
             String email = payload.getEmail() != null ? payload.getEmail().trim().toLowerCase() : "";
+            if (email.isEmpty()) {
+                return ResponseEntity.badRequest().body("Google account email is unavailable.");
+            }
             String name = (String) payload.get("name");
             if (name == null || name.isEmpty()) {
                 name = (String) payload.get("given_name");
@@ -169,30 +227,39 @@ public class AuthController {
             if (name == null || name.isEmpty()) {
                 name = email.split("@")[0];
             }
+            String pictureUrl = (String) payload.get("picture");
 
             // Find or create user
-            User user = userRepository.findByEmailIgnoreCase(email);
-            if (user == null) {
-                user = userRepository.findByEmail(email);
-            }
+            User user = findUserByEmail(email);
             if (user == null) {
                 user = new User();
                 user.setEmail(email);
                 user.setFullName(name);
                 user.setRole("ROLE_USER");
+                if (pictureUrl != null && !pictureUrl.isBlank()) {
+                    user.setProfilePictureUrl(pictureUrl);
+                }
                 // Generate a random secure password since they log in via OAuth
                 user.setPassword(passwordEncoder.encode(java.util.UUID.randomUUID().toString()));
                 user = userRepository.save(user);
+            } else {
+                boolean updated = false;
+                if (user.getRole() == null || user.getRole().trim().isEmpty()) {
+                    user.setRole("ROLE_USER");
+                    updated = true;
+                }
+                if ((user.getProfilePictureUrl() == null || user.getProfilePictureUrl().isBlank())
+                        && pictureUrl != null && !pictureUrl.isBlank()) {
+                    user.setProfilePictureUrl(pictureUrl);
+                    updated = true;
+                }
+                if (updated) {
+                    user = userRepository.save(user);
+                }
             }
 
             // Generate JWT token
-            String jwtToken = tokenProvider.generateToken(
-                    new org.springframework.security.core.userdetails.User(
-                            user.getEmail(),
-                            user.getPassword(),
-                            Collections.singletonList(new org.springframework.security.core.authority.SimpleGrantedAuthority(user.getRole()))
-                    )
-            );
+            String jwtToken = generateUserJwt(user);
 
             return ResponseEntity.ok(new AuthResponse(jwtToken, user));
 
@@ -203,13 +270,7 @@ public class AuthController {
 
     @PostMapping("/forgot-password")
     public ResponseEntity<?> forgotPassword(@RequestBody @Valid ForgotPasswordRequest request) {
-        String rawEmail = request.getEmail();
-        String cleanEmail = rawEmail != null ? rawEmail.trim().toLowerCase() : "";
-
-        User user = userRepository.findByEmailIgnoreCase(cleanEmail);
-        if (user == null && rawEmail != null) {
-            user = userRepository.findByEmail(rawEmail);
-        }
+        User user = findUserByEmail(request.getEmail());
         if (user == null) {
             return ResponseEntity.badRequest().body("Email address is not registered.");
         }
