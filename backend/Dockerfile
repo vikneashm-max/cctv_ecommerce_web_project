@@ -9,4 +9,4 @@ RUN ./mvnw clean package -DskipTests
 
 EXPOSE 8080
 
-CMD ["sh", "-c", "java -Dserver.port=${PORT:-8080} -jar target/*.jar"]
+CMD ["sh", "-c", "java -XX:TieredStopAtLevel=1 -Dspring.jmx.enabled=false -Djava.security.egd=file:/dev/./urandom -Dserver.port=${PORT:-8080} -jar target/*.jar"]

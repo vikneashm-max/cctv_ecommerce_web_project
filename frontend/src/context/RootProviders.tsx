@@ -18,23 +18,37 @@ export function RootProviders({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (envGoogleClientId) return;
     let active = true;
-    api.get('/auth/oauth-config', { timeout: 15000 })
-      .then((res) => {
-        const fetched = typeof res.data?.googleClientId === 'string' ? res.data.googleClientId.trim() : '';
-        if (active && fetched) {
-          setClientId(fetched);
-          try {
-            localStorage.setItem('googleClientId', fetched);
-          } catch {
-            // Ignore storage errors
+
+    const loadOAuthConfig = () => {
+      api.get('/auth/oauth-config', { timeout: 15000 })
+        .then((res) => {
+          const fetched = typeof res.data?.googleClientId === 'string' ? res.data.googleClientId.trim() : '';
+          if (active && fetched) {
+            setClientId(fetched);
+            try {
+              localStorage.setItem('googleClientId', fetched);
+            } catch {
+              // Ignore storage errors
+            }
           }
-        }
-      })
-      .catch(() => {
-        // Silent fallback; backend may still be waking up
-      });
-    return () => { active = false; };
-  }, []);
+        })
+        .catch(() => {
+          // Will retry once server:awake fires
+        });
+    };
+
+    loadOAuthConfig();
+    const handleAwake = () => {
+      if (!clientId) {
+        loadOAuthConfig();
+      }
+    };
+    window.addEventListener('server:awake', handleAwake);
+    return () => {
+      active = false;
+      window.removeEventListener('server:awake', handleAwake);
+    };
+  }, [clientId]);
 
   return (
     <GoogleOAuthProvider clientId={clientId}>

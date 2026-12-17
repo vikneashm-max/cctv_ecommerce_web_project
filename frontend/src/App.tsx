@@ -30,6 +30,16 @@ const readSessionJson = <T,>(key: string, fallback: T): T => {
   }
 };
 
+const readLocalJson = <T,>(key: string, fallback: T): T => {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    localStorage.removeItem(key);
+    return fallback;
+  }
+};
+
 const mapApiProduct = (p: any) => {
   const urls = typeof p.imageUrl === 'string'
     ? p.imageUrl.split(',').map((u: string) => u.trim()).filter(Boolean)
@@ -80,11 +90,15 @@ type View = 'login' | 'signup' | 'home' | 'products' | 'services' | 'about' | 'c
 
 function App() {
   const { showConfirm } = useModal();
-  const [products, setProducts] = useState<any[]>([]);
+  const [products, setProducts] = useState<any[]>(() => {
+    const cached = readLocalJson<any[]>('appProductsCache', []);
+    return Array.isArray(cached) ? cached : [];
+  });
   const [productsLoading, setProductsLoading] = useState(false);
   const [productsError, setProductsError] = useState<string | null>(null);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const productsFetchPromiseRef = useRef<Promise<void> | null>(null);
+  const hasInitialProductsRef = useRef(products.length > 0);
 
   const fetchProducts = useCallback(async (background: boolean = false) => {
     if (productsFetchPromiseRef.current) {
@@ -100,7 +114,13 @@ function App() {
       try {
         const response = await api.get('/user/products');
         const list = Array.isArray(response.data) ? response.data : [];
-        setProducts(list.map(mapApiProduct));
+        const mapped = list.map(mapApiProduct);
+        setProducts(mapped);
+        try {
+          localStorage.setItem('appProductsCache', JSON.stringify(mapped));
+        } catch {
+          // Ignore storage quota errors
+        }
       } catch (err) {
         console.error("Failed to fetch products:", err);
         setProductsError("Unable to load products right now. The server may still be waking up.");
@@ -116,11 +136,28 @@ function App() {
 
   useEffect(() => {
     prewarmServer();
-    fetchProducts();
+    fetchProducts(hasInitialProductsRef.current);
   }, [fetchProducts]);
 
   useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        prewarmServer();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
+
+  useEffect(() => {
     sessionStorage.setItem('appProducts', JSON.stringify(products));
+    if (products.length > 0) {
+      try {
+        localStorage.setItem('appProductsCache', JSON.stringify(products));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
   }, [products]);
 
   const [view, setView] = useState<View>(() => {

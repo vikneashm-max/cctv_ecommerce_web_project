@@ -48,6 +48,16 @@ const ProductsPage: React.FC<ProductsPageProps> = (props) => {
   const { toggleFavorite, favorites, onSelectProduct, products, initialCategory, onCategoryChange, isLoading, error, onRetry } = props;
 
   const [selectedCategory, setSelectedCategory] = React.useState(initialCategory || 'All Categories');
+  const [slowLoading, setSlowLoading] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!isLoading) {
+      const resetTimer = window.setTimeout(() => setSlowLoading(false), 0);
+      return () => window.clearTimeout(resetTimer);
+    }
+    const timer = window.setTimeout(() => setSlowLoading(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [isLoading]);
 
   // Sync when initialCategory changes (e.g. navigating from homepage or navbar)
   React.useEffect(() => {
@@ -113,9 +123,14 @@ const ProductsPage: React.FC<ProductsPageProps> = (props) => {
           </aside>
 
           <div className="products-grid">
-            {isLoading ? (
-              <div className="products-loading" style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '300px', fontSize: '1.25rem', color: '#64748b', fontWeight: 500 }}>
-                Loading products...
+            {isLoading && allProducts.length === 0 ? (
+              <div className="products-loading" style={{ gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: '1rem', minHeight: '280px', fontSize: '1.1rem', color: '#64748b', fontWeight: 500, textAlign: 'center', padding: '1.5rem' }}>
+                <span>{slowLoading ? 'Waking up catalog server... This can take up to a minute on first visit.' : 'Loading products...'}</span>
+                {slowLoading && onRetry && (
+                  <button className="buy-now-card" style={{ padding: '0.65rem 1.25rem', fontSize: '0.85rem' }} onClick={onRetry}>
+                    Retry Now
+                  </button>
+                )}
               </div>
             ) : error && allProducts.length === 0 ? (
               <div className="no-products" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem' }}>
