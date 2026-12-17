@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import api from '../../api/api';
+import api, { prewarmServer } from '../../api/api';
 import './CartPage.css';
 
 interface Product {
@@ -29,6 +29,7 @@ interface CartPageProps {
   setCurrentUser?: (user: any) => void;
   showCheckoutInitially?: boolean;
   onBackToCart?: () => void;
+  isPlacingOrder?: boolean;
 }
 
 const CartPage: React.FC<CartPageProps> = ({ 
@@ -39,7 +40,8 @@ const CartPage: React.FC<CartPageProps> = ({
   currentUser,
   setCurrentUser,
   showCheckoutInitially,
-  onBackToCart
+  onBackToCart,
+  isPlacingOrder = false
 }) => {
   const [paymentMethod] = useState('Cash on Delivery');
   const [showCheckoutAddress, setShowCheckoutAddress] = useState(showCheckoutInitially || false);
@@ -72,6 +74,10 @@ const CartPage: React.FC<CartPageProps> = ({
       setPostalCode(currentUser.postalCode || '');
     }
   }, [currentUser]);
+
+  useEffect(() => {
+    prewarmServer();
+  }, []);
 
   useEffect(() => {
     if (showCheckoutInitially !== undefined) {
@@ -154,18 +160,30 @@ const CartPage: React.FC<CartPageProps> = ({
   };
 
   const handlePlaceOrder = () => {
-    if (!fullName || !phoneNumber || !email || !address || !city || !state || !postalCode) {
+    if (isPlacingOrder) {
+      return;
+    }
+
+    const trimmedName = fullName.trim();
+    const trimmedPhone = phoneNumber.trim();
+    const trimmedEmail = email.trim();
+    const trimmedAddress = address.trim();
+    const trimmedCity = city.trim();
+    const trimmedState = state.trim();
+    const trimmedPostalCode = postalCode.trim();
+
+    if (!trimmedName || !trimmedPhone || !trimmedEmail || !trimmedAddress || !trimmedCity || !trimmedState || !trimmedPostalCode) {
       alert("Please fill out all required fields marked with *.");
       return;
     }
 
     onCheckout({
-      shippingAddress: address,
-      city,
-      state,
-      postalCode,
+      shippingAddress: trimmedAddress,
+      city: trimmedCity,
+      state: trimmedState,
+      postalCode: trimmedPostalCode,
       country: 'India',
-      phoneNumber,
+      phoneNumber: trimmedPhone,
       paymentMethod
     });
   };
@@ -349,9 +367,10 @@ const CartPage: React.FC<CartPageProps> = ({
                   </div>
 
                   <button 
+                    type="button"
                     className="btn-save-address" 
                     onClick={handleSaveAddress}
-                    disabled={isSavingAddress}
+                    disabled={isSavingAddress || isPlacingOrder}
                   >
                     {isSavingAddress ? 'Saving...' : 'Save Address'}
                   </button>
@@ -422,9 +441,10 @@ const CartPage: React.FC<CartPageProps> = ({
                 <button 
                   className="checkout-btn" 
                   onClick={handlePlaceOrder}
-                  style={{ background: '#3b82f6' }}
+                  disabled={isPlacingOrder || cartItems.length === 0}
+                  style={{ background: '#3b82f6', opacity: isPlacingOrder ? 0.75 : 1, cursor: isPlacingOrder ? 'not-allowed' : 'pointer' }}
                 >
-                  PLACE ORDER
+                  {isPlacingOrder ? 'PLACING ORDER...' : 'PLACE ORDER'}
                 </button>
               )}
             </div>

@@ -40,6 +40,37 @@ const readLocalJson = <T,>(key: string, fallback: T): T => {
   }
 };
 
+interface ApiOrderItemDto {
+  productId: number;
+  productName: string;
+  price: number;
+  productImageUrl?: string;
+}
+
+interface ApiOrderDto {
+  id: number | string;
+  orderDate: string;
+  totalAmount: number;
+  status: string;
+  paymentMethod?: string;
+  userEmail: string;
+  items?: ApiOrderItemDto[];
+}
+
+interface CheckoutShippingDetails {
+  shippingAddress: string;
+  city: string;
+  state: string;
+  postalCode: string;
+  country: string;
+  phoneNumber: string;
+}
+
+interface ApiErrorPayload {
+  message?: string;
+  validationErrors?: Record<string, unknown>;
+}
+
 const mapApiProduct = (p: any) => {
   const urls = typeof p.imageUrl === 'string'
     ? p.imageUrl.split(',').map((u: string) => u.trim()).filter(Boolean)
@@ -97,8 +128,10 @@ function App() {
   const [productsLoading, setProductsLoading] = useState(false);
   const [productsError, setProductsError] = useState<string | null>(null);
   const [ordersLoading, setOrdersLoading] = useState(false);
+  const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+  const isPlacingOrderRef = useRef(false);
+  const checkoutOrderKeyRef = useRef<string | null>(null);
   const productsFetchPromiseRef = useRef<Promise<void> | null>(null);
-  const hasInitialProductsRef = useRef(products.length > 0);
 
   const fetchProducts = useCallback(async (background: boolean = false) => {
     if (productsFetchPromiseRef.current) {
@@ -136,8 +169,7 @@ function App() {
 
   useEffect(() => {
     prewarmServer();
-    fetchProducts(hasInitialProductsRef.current);
-  }, [fetchProducts]);
+  }, []);
 
   useEffect(() => {
     const handleVisibility = () => {
@@ -149,7 +181,11 @@ function App() {
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, []);
 
+  const hasFetchedProductsOnContentRef = useRef(false);
+  const productsCountRef = useRef(products.length);
+
   useEffect(() => {
+    productsCountRef.current = products.length;
     sessionStorage.setItem('appProducts', JSON.stringify(products));
     if (products.length > 0) {
       try {
@@ -230,8 +266,13 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (view === 'products' || view === 'product-detail') {
-      fetchProducts(products.length > 0);
+    const isAuthView = view === 'login' || view === 'signup' || view === 'forgot-password';
+    if (isAuthView) {
+      return;
+    }
+    if (!hasFetchedProductsOnContentRef.current || view === 'products' || view === 'product-detail') {
+      hasFetchedProductsOnContentRef.current = true;
+      fetchProducts(productsCountRef.current > 0);
     }
   }, [view, fetchProducts]);
 
@@ -270,6 +311,10 @@ function App() {
       setBuyNowItem(null);
     }
   }, [view]);
+
+  useEffect(() => {
+    checkoutOrderKeyRef.current = null;
+  }, [cart, buyNowItem]);
 
   const [favorites, setFavorites] = useState<Product[]>(() => {
     const parsed = readSessionJson<Product[]>('appFavorites', []);
@@ -461,32 +506,40 @@ function App() {
     setView('cart');
   };
 
-  const fetchUserOrders = async () => {
-    if (!currentUser?.token) return;
-    setOrdersLoading(true);
-    try {
-      const response = await api.get('/user/orders', {
-        headers: { Authorization: `Bearer ${currentUser.token}` }
-      });
-      const mapped = response.data.map((o: any) => ({
-        id: o.id.toString(),
-        date: o.orderDate,
-        total: o.totalAmount,
-        status: o.status === 'PENDING' ? 'Pending' : o.status === 'SHIPPED' ? 'Processing' : o.status === 'DELIVERED' ? 'Delivered' : 'Cancelled',
-        paymentMethod: o.paymentMethod || 'Cash on Delivery',
-        customerName: o.userEmail,
-        items: o.items.map((item: any) => ({
+  const mapApiOrder = (o: ApiOrderDto): Order => ({
+    id: o.id.toString(),
+    date: o.orderDate,
+    total: o.totalAmount,
+    status: o.status === 'PENDING' ? 'Pending' : o.status === 'SHIPPED' ? 'Processing' : o.status === 'DELIVERED' ? 'Delivered' : 'Cancelled',
+    paymentMethod: o.paymentMethod || 'Cash on Delivery',
+    customerName: o.userEmail,
+    items: Array.isArray(o.items)
+      ? o.items.map((item) => ({
           id: item.productId,
           name: item.productName,
           price: `₹${item.price}`,
           img: item.productImageUrl ? item.productImageUrl.split(',')[0].trim() : 'https://images.unsplash.com/photo-1557862921-37829c790f19?w=150'
         }))
-      }));
+      : []
+  });
+
+  const fetchUserOrders = async (silent: boolean = false) => {
+    if (!currentUser?.token) return;
+    if (!silent) {
+      setOrdersLoading(true);
+    }
+    try {
+      const response = await api.get<ApiOrderDto[]>('/user/orders', {
+        headers: { Authorization: `Bearer ${currentUser.token}` }
+      });
+      const mapped = Array.isArray(response.data) ? response.data.map(mapApiOrder) : [];
       setOrders(mapped);
     } catch (err) {
       console.error("Failed to fetch user orders:", err);
     } finally {
-      setOrdersLoading(false);
+      if (!silent) {
+        setOrdersLoading(false);
+      }
     }
   };
 
@@ -499,52 +552,98 @@ function App() {
   }, [currentUser, view, profileActiveSection]);
 
 
-  const handleCheckout = async (shippingDetails: any) => {
-    const itemsToOrder = buyNowItem ? [buyNowItem] : cart;
-    if (itemsToOrder.length === 0 || !currentUser?.token) return;
-    
-    try {
-      // 1. Sync checkout items to the database cart
-      await api.delete('/user/cart', {
-        headers: { Authorization: `Bearer ${currentUser.token}` }
-      });
-      
-      for (const item of itemsToOrder) {
-        await api.post('/user/cart', {
-          productId: item.id,
-          quantity: item.quantity
-        }, {
-          headers: { Authorization: `Bearer ${currentUser.token}` }
-        });
-      }
+  const handleCheckout = async (shippingDetails: CheckoutShippingDetails) => {
+    if (isPlacingOrderRef.current) return;
 
-      // 2. Place order on the backend
-      await api.post('/user/orders', {
+    if (!currentUser?.token) {
+      showNotification('Please log in to place your order.', 'info');
+      setView('login');
+      return;
+    }
+
+    const itemsToOrder = buyNowItem ? [buyNowItem] : cart;
+    if (itemsToOrder.length === 0) {
+      showNotification('Your cart is empty.', 'info');
+      return;
+    }
+
+    if (!checkoutOrderKeyRef.current) {
+      checkoutOrderKeyRef.current =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+
+    isPlacingOrderRef.current = true;
+    setIsPlacingOrder(true);
+
+    try {
+      // Single atomic backend order request with items & idempotency key
+      const orderResponse = await api.post<ApiOrderDto>('/user/orders', {
         shippingAddress: shippingDetails.shippingAddress,
         city: shippingDetails.city,
         state: shippingDetails.state,
         postalCode: shippingDetails.postalCode,
         country: shippingDetails.country,
-        phoneNumber: shippingDetails.phoneNumber
+        phoneNumber: shippingDetails.phoneNumber,
+        clientOrderKey: checkoutOrderKeyRef.current,
+        items: itemsToOrder.map((item) => ({
+          productId: item.id,
+          quantity: Math.max(1, Number(item.quantity) || 1)
+        }))
       }, {
-        headers: { Authorization: `Bearer ${currentUser.token}` }
+        headers: { Authorization: `Bearer ${currentUser.token}` },
+        timeout: 45000
       });
 
-      // 3. Clear placed items
+      checkoutOrderKeyRef.current = null;
+
+      // Clear placed items
       if (buyNowItem) {
         setBuyNowItem(null);
       } else {
         setCart([]);
       }
-      
-      // 4. Fetch the updated order list from the backend
-      await fetchUserOrders();
-      
+
+      if (orderResponse.data && orderResponse.data.id) {
+        const createdOrder = mapApiOrder(orderResponse.data);
+        setOrders((prev) => [createdOrder, ...prev.filter((o) => o.id !== createdOrder.id)]);
+      }
+
       setView('orders');
       showNotification('Order placed successfully!', 'success');
-    } catch (err) {
+
+      // Refresh full order list silently in background (non-fatal)
+      fetchUserOrders(true);
+    } catch (err: unknown) {
       console.error("Order placement failed", err);
-      showNotification('Failed to place order. Please try again.', 'info');
+      const axiosErr = err as { response?: { status?: number; data?: ApiErrorPayload } };
+      const status = axiosErr?.response?.status;
+      if (status === 401) {
+        checkoutOrderKeyRef.current = null;
+        showNotification('Your session expired. Please log in again.', 'info');
+        setView('login');
+        return;
+      }
+
+      const data = axiosErr?.response?.data;
+      const validationMsg = data?.validationErrors
+        ? Object.values(data.validationErrors).find((msg): msg is string => typeof msg === 'string')
+        : null;
+      const apiMessage =
+        typeof data?.message === 'string' && data.message.trim()
+          ? data.message
+          : validationMsg;
+
+      // Rotate key after definitive server rejection (e.g., stock/validation), keep on network timeout for safe retry
+      if (axiosErr?.response) {
+        checkoutOrderKeyRef.current = null;
+      }
+
+      showNotification(apiMessage || 'Failed to place order. Please try again.', 'info');
+    } finally {
+      isPlacingOrderRef.current = false;
+      setIsPlacingOrder(false);
     }
   };
 
@@ -702,6 +801,7 @@ function App() {
             setCurrentUser={setCurrentUser}
             showCheckoutInitially={showCheckoutInitially}
             onBackToCart={() => setBuyNowItem(null)}
+            isPlacingOrder={isPlacingOrder}
           />
         )}
         {view === 'favorites' && (

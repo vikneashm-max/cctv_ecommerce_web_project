@@ -31,6 +31,9 @@ public class Order {
     private String country;
     private String phoneNumber;
 
+    @Column(name = "client_order_key", unique = true, length = 100)
+    private String clientOrderKey;
+
     private LocalDateTime orderDate;
 
     public Long getId() { return id; }
@@ -65,6 +68,9 @@ public class Order {
 
     public String getPhoneNumber() { return phoneNumber; }
     public void setPhoneNumber(String phoneNumber) { this.phoneNumber = phoneNumber; }
+
+    public String getClientOrderKey() { return clientOrderKey; }
+    public void setClientOrderKey(String clientOrderKey) { this.clientOrderKey = clientOrderKey; }
 
     public LocalDateTime getOrderDate() { return orderDate; }
     public void setOrderDate(LocalDateTime orderDate) { this.orderDate = orderDate; }

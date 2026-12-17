@@ -10,14 +10,14 @@ const api = axios.create({
   headers: {
     "Content-Type": "application/json",
   },
-  timeout: 25000,
+  timeout: 45000,
 });
 
 // Track server wake status for Render free-tier cold starts
 let wakePromise: Promise<boolean> | null = null;
 let lastPingOkAt = 0;
 
-// Deduplicated wake-up check using fast 8s /auth/ping probes (avoids Cloudflare/mobile 90s request timeouts)
+// Deduplicated wake-up check using /auth/ping probes (long enough to catch cold boots without abort churn)
 export const ensureServerAwake = async (maxWaitMs: number = 110000): Promise<boolean> => {
   if (Date.now() - lastPingOkAt < 120000) {
     return true;
@@ -28,7 +28,7 @@ export const ensureServerAwake = async (maxWaitMs: number = 110000): Promise<boo
     const start = Date.now();
     while (Date.now() - start < maxWaitMs) {
       try {
-        await axios.get(`${getBaseUrl()}/auth/ping`, { timeout: 8000 });
+        await axios.get(`${getBaseUrl()}/auth/ping`, { timeout: 25000 });
         lastPingOkAt = Date.now();
         window.dispatchEvent(new Event('server:awake'));
         return true;
@@ -36,7 +36,7 @@ export const ensureServerAwake = async (maxWaitMs: number = 110000): Promise<boo
         if (Date.now() - start >= maxWaitMs) {
           return false;
         }
-        await new Promise((resolve) => setTimeout(resolve, 2500));
+        await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     }
     return false;
@@ -58,13 +58,13 @@ api.interceptors.request.use(async (config) => {
     }
   }
 
-  // If server may be asleep (>3 min since last success), wake via fast /auth/ping probes first
-  // so login/register/product requests don't hang for 90s and get dropped by Cloudflare or mobile browsers.
+  // If server may be asleep (>2 min since last success), wake via fast /auth/ping probes first
+  // so login/register/product/order requests don't hang and get dropped by Cloudflare or mobile browsers.
   const url = config.url || '';
   const needsWakeCheck =
-    Date.now() - lastPingOkAt > 180000 &&
+    Date.now() - lastPingOkAt > 120000 &&
     !url.includes('/auth/ping') &&
-    (url.includes('/auth/') || url.includes('/user/products'));
+    (url.includes('/auth/') || url.includes('/user/') || url.includes('/admin/'));
   if (needsWakeCheck) {
     await ensureServerAwake(110000);
   }
@@ -127,10 +127,19 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    // Retry once on network errors (including CORS-less 502/503 during Render boot) or 502/503/504
+    // Retry once on cold-start errors only for safe requests, auth endpoints, or idempotent order submissions
     const isColdStartError = !error.response || [502, 503, 504].includes(error.response?.status);
+    const method = (config.method || 'get').toLowerCase();
+    const hasClientOrderKey =
+      (typeof config.data === 'object' && config.data !== null && 'clientOrderKey' in config.data) ||
+      (typeof config.data === 'string' && config.data.includes('"clientOrderKey"'));
+    const isSafeToRetry =
+      ['get', 'head', 'options'].includes(method) ||
+      Boolean(isAuthEndpoint) ||
+      hasClientOrderKey ||
+      Boolean(error.response && [502, 503, 504].includes(error.response.status));
     const retryCount = config._retryCount || 0;
-    if (isColdStartError && retryCount < 1) {
+    if (isColdStartError && isSafeToRetry && retryCount < 1) {
       config._retryCount = retryCount + 1;
       lastPingOkAt = 0;
       await ensureServerAwake(110000);

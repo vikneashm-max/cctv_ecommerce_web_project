@@ -1,6 +1,11 @@
 package com.backend.cctvecommerce.dto.user;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+
+import java.util.List;
 
 public class PlaceOrderRequest {
 
@@ -22,6 +27,26 @@ public class PlaceOrderRequest {
     @NotBlank(message = "Phone number is required")
     private String phoneNumber;
 
+    private String clientOrderKey;
+
+    @Valid
+    private List<OrderItemRequest> items;
+
+    public static class OrderItemRequest {
+        @NotNull(message = "Product id is required")
+        private Long productId;
+
+        @NotNull(message = "Quantity is required")
+        @Min(value = 1, message = "Quantity must be at least 1")
+        private Integer quantity;
+
+        public Long getProductId() { return productId; }
+        public void setProductId(Long productId) { this.productId = productId; }
+
+        public Integer getQuantity() { return quantity; }
+        public void setQuantity(Integer quantity) { this.quantity = quantity; }
+    }
+
     public String getShippingAddress() { return shippingAddress; }
     public void setShippingAddress(String shippingAddress) { this.shippingAddress = shippingAddress; }
 
@@ -39,4 +64,10 @@ public class PlaceOrderRequest {
 
     public String getPhoneNumber() { return phoneNumber; }
     public void setPhoneNumber(String phoneNumber) { this.phoneNumber = phoneNumber; }
+
+    public String getClientOrderKey() { return clientOrderKey; }
+    public void setClientOrderKey(String clientOrderKey) { this.clientOrderKey = clientOrderKey; }
+
+    public List<OrderItemRequest> getItems() { return items; }
+    public void setItems(List<OrderItemRequest> items) { this.items = items; }
 }

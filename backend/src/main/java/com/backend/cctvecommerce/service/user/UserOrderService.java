@@ -20,7 +20,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -56,46 +59,102 @@ public class UserOrderService {
         return user;
     }
 
-    public OrderResponse placeOrder(PlaceOrderRequest request) {
-        User user = getCurrentUser();
-        List<CartItem> cartItems = cartItemRepository.findByUser(user);
+    private record OrderLine(Product product, int quantity) {}
 
+    private List<OrderLine> resolveOrderLines(User user, PlaceOrderRequest request) {
+        List<PlaceOrderRequest.OrderItemRequest> requestedItems = request.getItems();
+        if (requestedItems != null && !requestedItems.isEmpty()) {
+            Map<Long, Integer> mergedQuantities = new LinkedHashMap<>();
+            for (PlaceOrderRequest.OrderItemRequest item : requestedItems) {
+                if (item == null || item.getProductId() == null) {
+                    throw new IllegalArgumentException("Product id is required for each order item");
+                }
+                int qty = item.getQuantity() != null ? item.getQuantity() : 0;
+                if (qty <= 0) {
+                    throw new IllegalArgumentException("Quantity must be at least 1");
+                }
+                Long productId = item.getProductId();
+                Integer existingQty = mergedQuantities.get(productId);
+                mergedQuantities.put(productId, (existingQty != null ? existingQty : 0) + qty);
+            }
+
+            List<OrderLine> lines = new ArrayList<>();
+            for (Map.Entry<Long, Integer> entry : mergedQuantities.entrySet()) {
+                Long productId = java.util.Objects.requireNonNull(entry.getKey());
+                Product product = productRepository.findById(productId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + productId));
+                lines.add(new OrderLine(product, entry.getValue()));
+            }
+            return lines;
+        }
+
+        List<CartItem> cartItems = cartItemRepository.findByUser(user);
         if (cartItems.isEmpty()) {
             throw new IllegalArgumentException("Cannot place order with an empty cart");
         }
 
+        List<OrderLine> lines = new ArrayList<>();
+        for (CartItem cartItem : cartItems) {
+            int qty = cartItem.getQuantity() != null ? cartItem.getQuantity() : 0;
+            if (qty <= 0) {
+                throw new IllegalArgumentException("Quantity must be at least 1");
+            }
+            lines.add(new OrderLine(cartItem.getProduct(), qty));
+        }
+        return lines;
+    }
+
+    public OrderResponse placeOrder(PlaceOrderRequest request) {
+        User user = getCurrentUser();
+        String clientOrderKey = request.getClientOrderKey() != null && !request.getClientOrderKey().trim().isEmpty()
+                ? request.getClientOrderKey().trim()
+                : null;
+
+        if (clientOrderKey != null) {
+            Optional<Order> existingOrder = orderRepository.findByClientOrderKeyAndUser(clientOrderKey, user);
+            if (existingOrder.isPresent()) {
+                return convertToResponse(existingOrder.get());
+            }
+        }
+
+        List<OrderLine> lines = resolveOrderLines(user, request);
+
         Order order = new Order();
         order.setUser(user);
         order.setStatus("PENDING");
-        order.setShippingAddress(request.getShippingAddress());
-        order.setCity(request.getCity());
-        order.setState(request.getState());
-        order.setPostalCode(request.getPostalCode());
-        order.setCountry(request.getCountry());
-        order.setPhoneNumber(request.getPhoneNumber());
+        order.setShippingAddress(request.getShippingAddress().trim());
+        order.setCity(request.getCity().trim());
+        order.setState(request.getState().trim());
+        order.setPostalCode(request.getPostalCode().trim());
+        order.setCountry(request.getCountry().trim());
+        order.setPhoneNumber(request.getPhoneNumber().trim());
+        order.setClientOrderKey(clientOrderKey);
         order.setOrderDate(LocalDateTime.now());
 
         double totalAmount = 0;
         List<OrderItem> orderItems = new ArrayList<>();
 
-        for (CartItem cartItem : cartItems) {
-            Product product = cartItem.getProduct();
-            if (product.getStock() < cartItem.getQuantity()) {
+        for (OrderLine line : lines) {
+            Product product = line.product();
+            int qty = line.quantity();
+            int currentStock = product.getStock() != null ? product.getStock() : 0;
+            if (currentStock < qty) {
                 throw new IllegalArgumentException("Insufficient stock for product: " + product.getName());
             }
 
             // Deduct stock
-            product.setStock(product.getStock() - cartItem.getQuantity());
+            product.setStock(currentStock - qty);
             productRepository.save(product);
 
+            double unitPrice = product.getPrice() != null ? product.getPrice() : 0.0;
             OrderItem orderItem = new OrderItem();
             orderItem.setOrder(order);
             orderItem.setProduct(product);
-            orderItem.setQuantity(cartItem.getQuantity());
-            orderItem.setPrice(product.getPrice());
+            orderItem.setQuantity(qty);
+            orderItem.setPrice(unitPrice);
             orderItems.add(orderItem);
 
-            totalAmount += product.getPrice() * cartItem.getQuantity();
+            totalAmount += unitPrice * qty;
         }
 
         order.setOrderItems(orderItems);
@@ -103,7 +162,7 @@ public class UserOrderService {
 
         Order savedOrder = orderRepository.save(order);
 
-        // Clear the cart
+        // Clear the user's persisted cart if any
         cartItemRepository.deleteByUser(user);
 
         return convertToResponse(savedOrder);
@@ -146,7 +205,9 @@ public class UserOrderService {
         // Restore stock
         for (OrderItem item : order.getOrderItems()) {
             Product product = item.getProduct();
-            product.setStock(product.getStock() + item.getQuantity());
+            int currentStock = product.getStock() != null ? product.getStock() : 0;
+            int qty = item.getQuantity() != null ? item.getQuantity() : 0;
+            product.setStock(currentStock + qty);
             productRepository.save(product);
         }
 
